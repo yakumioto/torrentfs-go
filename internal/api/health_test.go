@@ -86,6 +86,11 @@ func TestStatsExposeCachePrefetchAndVersion(t *testing.T) {
 		PrefetchBufferedBytes:         8192,
 		PrefetchActivePieces:          2,
 		PrefetchActiveBytes:           16384,
+		StagingPieces:                 4,
+		StagingBytes:                  67108864,
+		StagingLimitBytes:             268435456,
+		StagingDropped:                3,
+		StagingDroppedBytes:           50331648,
 	}}
 	srv := newHealthServer(t, backend, api.WithVersion("v1.2.3"))
 
@@ -108,6 +113,13 @@ func TestStatsExposeCachePrefetchAndVersion(t *testing.T) {
 			ActivePieces  int   `json:"active_pieces"`
 			ActiveBytes   int64 `json:"active_bytes"`
 		} `json:"prefetch"`
+		Staging struct {
+			Pieces       int    `json:"pieces"`
+			Bytes        int64  `json:"bytes"`
+			LimitBytes   int64  `json:"limit_bytes"`
+			Dropped      uint64 `json:"dropped"`
+			DroppedBytes int64  `json:"dropped_bytes"`
+		} `json:"staging"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode: %v (body %q)", err, rec.Body.String())
@@ -123,6 +135,14 @@ func TestStatsExposeCachePrefetchAndVersion(t *testing.T) {
 	}
 	if body.Prefetch.BufferedBytes != 8192 || body.Prefetch.ActivePieces != 2 || body.Prefetch.ActiveBytes != 16384 {
 		t.Fatalf("prefetch = %+v", body.Prefetch)
+	}
+	// Staging used to be the only memory the process held that no endpoint
+	// accounted for, which is why a cache capped at 8 GB could be killed at 14.
+	if body.Staging.Pieces != 4 || body.Staging.Bytes != 67108864 || body.Staging.LimitBytes != 268435456 {
+		t.Fatalf("staging = %+v", body.Staging)
+	}
+	if body.Staging.Dropped != 3 || body.Staging.DroppedBytes != 50331648 {
+		t.Fatalf("staging reclaims = %+v", body.Staging)
 	}
 }
 

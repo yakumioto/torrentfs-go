@@ -159,6 +159,21 @@ strm = "off"
 - **未知变量会报错**：`TORRENTFS_` 前缀下拼错的名字在启动时会被点名，不会被静默忽略后按默认值启动。`TF_` 前缀是给测试开关、CI 冒烟与 Compose 插值用的，不属于配置命名空间。
 - **凭据**：顶层 `username` / `password` 一对凭据，SMB 登录与 HTTP 登录共用同一个口令。`username` 仅 SMB 登录使用，**Web 登录只校验密码**，不需要用户名。`password` 在 `backend = "smb"` 或 `http.auth.enabled = true` 时必填，`username` 仅在 `backend = "smb"` 时必填。优先用 `TORRENTFS_USERNAME` / `TORRENTFS_PASSWORD` 传入；在 TOML 里写明文口令会在启动时打一条不含口令值的告警。
 - 绑定非 loopback 地址时必须启用认证；Bearer token 只存在内存中，重启失效。配置页面与其他管理接口使用同一认证边界；未启用认证时仅 loopback 可达。
+
+### 内存预算
+
+`cache.capacity` 不是进程内存的全部去向，但它是唯一的旋钮，其余都从它派生。启动时进程按下面的模型算出内存计划，用 `debug.SetMemoryLimit` 装成 Go 堆的软上限，并打一条 `memory plan installed` 日志：
+
+| 部分 | 8GB 容量时 | 说明 |
+| --- | --- | --- |
+| 分片载荷 | 7GB | 缓存高水位 = 容量的 7/8；LRU 在高水位与 3/4 低水位之间淘汰，所以驻留量到不了容量本身 |
+| 暂存缓冲 | 256MiB | 下载中的分片用的整片缓冲；容量的 1/8，夹在 32MiB 与 256MiB 之间，超预算时按最久未写入淘汰 |
+| 堆余量 | 1.4GB | 载荷的 1/5，留给 GC 与命中路径的临时拷贝 |
+| 固定开销 | 256MiB | 种子的客户端状态、连接缓冲等不随容量缩放的部分 |
+
+合计 8.32GiB（载荷的 1.28 倍）。默认 2GiB 容量合计 2.60GiB，小容量里固定开销占比更高。容量按宿主机真正能腾出的内存定，不要"看起来 8GB 就填 8GB"：不装上限时 Go 默认让堆长到存活集的 2 倍，一个容量 8GB 的部署实测被杀在 14GiB。
+
+计划装不下当前可用内存（cgroup 限额与 `/proc/meminfo` 的 `MemAvailable` 取较小值）时，启动日志会打 `memory plan exceeds the memory available to this process`，并给出 `overrun_bytes` 与 `suggested_capacity_bytes`，进程照常启动。`GET /api/v1/stats` 的 `staging` 组（`pieces`、`bytes`、`limit_bytes`、`dropped`、`dropped_bytes`）暴露暂存缓冲的占用、预算与被回收量——这是此前唯一没有出现在任何接口上的常驻内存。
 - 上传限速由 `[upload_rate]` 配置（`limit`、`schedule_start`、`schedule_end`），可在配置页面、配置文件或环境变量中设置；保存后立即生效，时间窗使用严格 24 小时 `HH:MM` 且必须在同一自然日内。旧的 `.metadata/upload_rate.json` 会在启动时并入配置文件并归档为 `.migrated`；配置文件不可写或未加载时，以旧侧车值只读运行并打印告警，下一次成功写回后的启动完成归档。只读降级时环境变量仍然优先；侧车补上的值在页面上来源显示为「配置文件」，因为来源模型只有内置默认值 / 配置文件 / 环境变量三种，页面同时会标明只读原因。迁移细节见[升级与破坏性变更](#升级与破坏性变更)。
 
 ### 配置页面与实验展示
@@ -188,7 +203,7 @@ strm = "off"
 | `connections.no_port_forwarding` | `TORRENTFS_CONNECTIONS_NO_PORT_FORWARDING` | `true` | NoPortForwarding disables UPnP/NAT-PMP port mapping. It defaults to true so a deployment with no UPnP device behaves the same as one that has a device but no mapping rule. |
 | `connections.bootstrap_nodes` | `TORRENTFS_CONNECTIONS_BOOTSTRAP_NODES` | `[]` | BootstrapNodes overrides the default DHT bootstrap hosts with explicit host:port entries. Entries are resolved per address family and filtered to the family of the socket that asks for them. Empty uses the client's built-in bootstrap list. |
 | `proxy.socks5_url` | `TORRENTFS_PROXY_SOCKS5_URL` | `` | Socks5URL is an optional SOCKS5 or SOCKS5H endpoint. |
-| `cache.capacity` | `TORRENTFS_CACHE_CAPACITY` | `2GiB` | CapacityBytes is the maximum number of bytes retained in memory. |
+| `cache.capacity` | `TORRENTFS_CACHE_CAPACITY` | `2GiB` | CapacityBytes is the maximum number of bytes retained in memory. The process derives the rest of its memory plan from this value, so it is the only knob to size: pieces are admitted up to the cache high-water mark of 7/8 of it, buffers for pieces still being downloaded get an eighth of it (between 32MiB and 256MiB), and the Go heap is capped at 1.2 times the high-water mark plus that staging budget plus a fixed 256MiB. In practice the process settles between 1.1 and 1.3 times this value (2GiB plans 2.60GiB, 8GB plans 8.32GiB), so size it against the memory the host can actually spare. |
 | `identity.tracker_user_agent` | `TORRENTFS_IDENTITY_TRACKER_USER_AGENT` | `qBittorrent/4.4.0` | TrackerUserAgent is sent as the User-Agent header on HTTP tracker announces. |
 | `identity.peer_id_prefix` | `TORRENTFS_IDENTITY_PEER_ID_PREFIX` | `-qB4400-` | PeerIDPrefix is the prefix of the generated 20-byte BitTorrent peer ID. |
 | `identity.extended_handshake_client_version` | `TORRENTFS_IDENTITY_EXTENDED_HANDSHAKE_CLIENT_VERSION` | `qBittorrent/4.4.0` | ExtendedHandshakeClientVersion is sent as the BEP 10 extended handshake v field. |

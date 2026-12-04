@@ -632,17 +632,15 @@ func TestStorePerTorrentCloseDropsStaging(t *testing.T) {
 		t.Fatalf("WriteAt(first) = (%d, %v), want (%d, nil)", n, err, pieceLength)
 	}
 
-	pieces, bytes := store.StagingStats()
-	if pieces != 2 || bytes != 2*pieceLength {
-		t.Fatalf("StagingStats = (%d pieces, %d bytes), want (2, %d)", pieces, bytes, 2*pieceLength)
+	if stats := store.StagingStats(); stats.Pieces != 2 || stats.Bytes != 2*pieceLength {
+		t.Fatalf("StagingStats = (%d pieces, %d bytes), want (2, %d)", stats.Pieces, stats.Bytes, 2*pieceLength)
 	}
 
 	if err := first.Close(); err != nil {
 		t.Fatalf("close first torrent: %v", err)
 	}
-	pieces, bytes = store.StagingStats()
-	if pieces != 1 || bytes != pieceLength {
-		t.Fatalf("StagingStats after closing one torrent = (%d pieces, %d bytes), want (1, %d)", pieces, bytes, pieceLength)
+	if stats := store.StagingStats(); stats.Pieces != 1 || stats.Bytes != pieceLength {
+		t.Fatalf("StagingStats after closing one torrent = (%d pieces, %d bytes), want (1, %d)", stats.Pieces, stats.Bytes, pieceLength)
 	}
 	// Closing one torrent must not disturb another torrent's cache residency.
 	c.Put(cache.Key{Torrent: firstHash.HexString(), Piece: 0}, make([]byte, pieceLength))
@@ -655,7 +653,160 @@ func TestStorePerTorrentCloseDropsStaging(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatalf("store close: %v", err)
 	}
-	if pieces, bytes := store.StagingStats(); pieces != 0 || bytes != 0 {
-		t.Fatalf("StagingStats after store close = (%d, %d), want (0, 0)", pieces, bytes)
+	if stats := store.StagingStats(); stats.Pieces != 0 || stats.Bytes != 0 {
+		t.Fatalf("StagingStats after store close = (%d, %d), want (0, 0)", stats.Pieces, stats.Bytes)
+	}
+}
+
+// multiPieceInfo returns a single-file v1 info of pieces pieces of pieceLength
+// bytes each, so a test can fill the staging set piece by piece.
+func multiPieceInfo(pieceLength int64, pieces int) *metainfo.Info {
+	return &metainfo.Info{
+		Name:        "t",
+		PieceLength: pieceLength,
+		Files:       []metainfo.FileInfo{{Length: pieceLength * int64(pieces), Path: []string{"t"}}},
+		Pieces:      make([]byte, pieces*sha1.Size),
+	}
+}
+
+// TestStagingBudgetReclaimsTheBufferNobodyIsFeeding is the regression for the
+// leak that cost the deployment its memory: a staged piece is dropped only when
+// it completes, fails, or its torrent closes, so a download that stops being
+// fed kept its buffer for the rest of the torrent's lifetime. A budget has to
+// reclaim the buffer that has gone longest without a write, which is the one a
+// stalled download owns, and leave the pieces a peer is feeding alone.
+func TestStagingBudgetReclaimsTheBufferNobodyIsFeeding(t *testing.T) {
+	const (
+		pieceLength = 16
+		staged      = 4
+	)
+	store := New(cache.New(1<<20), nil, WithStagingLimit(staged*pieceLength))
+	info := multiPieceInfo(pieceLength, 8)
+	impl, err := store.OpenTorrent(context.Background(), info, metainfo.Hash{7})
+	if err != nil {
+		t.Fatalf("OpenTorrent: %v", err)
+	}
+	pieceAt := func(index int) storage.PieceImpl {
+		return impl.PieceWithHash(info.Piece(index), g.None[[]byte]())
+	}
+	write := func(index int, value byte) {
+		t.Helper()
+		if n, err := pieceAt(index).WriteAt(bytes.Repeat([]byte{value}, pieceLength), 0); n != pieceLength || err != nil {
+			t.Fatalf("WriteAt(%d) = (%d, %v), want (%d, nil)", index, n, err, pieceLength)
+		}
+	}
+	for index := 0; index < staged; index++ {
+		write(index, byte('a'+index))
+	}
+	if stats := store.StagingStats(); stats.Pieces != staged || stats.Bytes != staged*pieceLength {
+		t.Fatalf("staging = %+v, want %d buffers of %d bytes and nothing reclaimed", stats, staged, pieceLength)
+	}
+
+	// Refresh piece 0 so piece 1 becomes the stalest buffer, then stage one
+	// more piece: the budget has to reclaim exactly that one.
+	write(0, 'z')
+	write(staged, 'e')
+
+	stats := store.StagingStats()
+	if stats.Pieces != staged || stats.Bytes != staged*pieceLength {
+		t.Fatalf("staging after a reclaim = %+v, want %d buffers of %d bytes", stats, staged, pieceLength)
+	}
+	if stats.LimitBytes != staged*pieceLength {
+		t.Fatalf("limit = %d, want %d", stats.LimitBytes, staged*pieceLength)
+	}
+	if stats.Dropped != 1 || stats.DroppedBytes != pieceLength {
+		t.Fatalf("reclaimed = (%d, %d bytes), want (1, %d)", stats.Dropped, stats.DroppedBytes, pieceLength)
+	}
+
+	if _, err := pieceAt(1).ReadAt(make([]byte, pieceLength), 0); !errors.Is(err, io.EOF) {
+		t.Fatalf("read of the reclaimed piece = %v, want io.EOF so anacrolix downloads it again", err)
+	}
+	for _, index := range []int{0, 2, 3, staged} {
+		buf := make([]byte, pieceLength)
+		if n, err := pieceAt(index).ReadAt(buf, 0); n != pieceLength || err != nil {
+			t.Fatalf("read of the kept piece %d = (%d, %v), want (%d, nil)", index, n, err, pieceLength)
+		}
+		if buf[0] != byte('a'+index) && !(index == 0 && buf[0] == 'z') {
+			t.Fatalf("read of piece %d returned %q, want its own content", index, buf[:1])
+		}
+	}
+}
+
+// TestStagingBudgetStagesAPieceLargerThanItself keeps a tight budget honest: a
+// piece cannot be refused, because the read that needs it would stall. The
+// budget bounds the memory parked on downloads nobody feeds, not correctness.
+func TestStagingBudgetStagesAPieceLargerThanItself(t *testing.T) {
+	const pieceLength = 64
+	store := New(cache.New(1<<20), nil, WithStagingLimit(16))
+	_, piece := openPiece(t, store, metainfo.Hash{3}, pieceLength)
+	if n, err := piece.WriteAt(make([]byte, pieceLength), 0); n != pieceLength || err != nil {
+		t.Fatalf("WriteAt = (%d, %v), want (%d, nil)", n, err, pieceLength)
+	}
+	stats := store.StagingStats()
+	if stats.Pieces != 1 || stats.Bytes != pieceLength || stats.Dropped != 0 {
+		t.Fatalf("staging = %+v, want the oversized piece staged without a reclaim", stats)
+	}
+}
+
+// TestStagingAccountingFollowsPromotion checks the budget is reclaimed by the
+// ordinary exits too, so it does not slowly shrink as pieces complete.
+func TestStagingAccountingFollowsPromotion(t *testing.T) {
+	const pieceLength = 32
+	store := New(cache.New(1<<20), nil, WithStagingLimit(1<<10))
+
+	key, piece := openPiece(t, store, metainfo.Hash{4}, pieceLength)
+	if n, err := piece.WriteAt(make([]byte, pieceLength), 0); n != pieceLength || err != nil {
+		t.Fatalf("WriteAt = (%d, %v), want (%d, nil)", n, err, pieceLength)
+	}
+	if stats := store.StagingStats(); stats.Bytes != pieceLength {
+		t.Fatalf("staging = %+v, want %d bytes staged", stats, pieceLength)
+	}
+	hashPiece(t, piece, pieceLength)
+	if err := piece.MarkComplete(); err != nil {
+		t.Fatalf("MarkComplete: %v", err)
+	}
+	stats := store.StagingStats()
+	if stats.Pieces != 0 || stats.Bytes != 0 {
+		t.Fatalf("staging after promotion = %+v, want the buffer released", stats)
+	}
+	if !store.cache.Has(key) {
+		t.Fatal("promotion did not leave the piece resident")
+	}
+
+	_, failed := openPiece(t, store, metainfo.Hash{5}, pieceLength)
+	if n, err := failed.WriteAt(make([]byte, pieceLength), 0); n != pieceLength || err != nil {
+		t.Fatalf("WriteAt = (%d, %v), want (%d, nil)", n, err, pieceLength)
+	}
+	if err := failed.MarkNotComplete(); err != nil {
+		t.Fatalf("MarkNotComplete: %v", err)
+	}
+	if stats := store.StagingStats(); stats.Pieces != 0 || stats.Bytes != 0 {
+		t.Fatalf("staging after a failed piece = %+v, want the buffer released", stats)
+	}
+}
+
+// TestStagingIsUnboundedWithoutABudget keeps the constructor's default: a store
+// built without a budget stages every piece, which is what the tests and any
+// caller that does not care about the memory model rely on.
+func TestStagingIsUnboundedWithoutABudget(t *testing.T) {
+	const (
+		pieceLength = 16
+		pieces      = 8
+	)
+	store, _ := testStore(t, 1<<20)
+	info := multiPieceInfo(pieceLength, pieces)
+	impl, err := store.OpenTorrent(context.Background(), info, metainfo.Hash{6})
+	if err != nil {
+		t.Fatalf("OpenTorrent: %v", err)
+	}
+	for index := 0; index < pieces; index++ {
+		piece := impl.PieceWithHash(info.Piece(index), g.None[[]byte]())
+		if n, err := piece.WriteAt(make([]byte, pieceLength), 0); n != pieceLength || err != nil {
+			t.Fatalf("WriteAt(%d) = (%d, %v), want (%d, nil)", index, n, err, pieceLength)
+		}
+	}
+	stats := store.StagingStats()
+	if stats.Pieces != pieces || stats.Bytes != pieces*pieceLength || stats.LimitBytes != 0 {
+		t.Fatalf("staging = %+v, want %d unbounded buffers", stats, pieces)
 	}
 }

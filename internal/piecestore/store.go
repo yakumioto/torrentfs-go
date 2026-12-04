@@ -33,10 +33,20 @@ type Store struct {
 	mu             sync.Mutex
 	staging        map[cache.Key]*stagingBuffer
 	lastRead       map[cache.Key]uint64
+	lastWrite      map[cache.Key]uint64
 	epochs         map[cache.Key]uint64
 	verifiedEpoch  map[cache.Key]uint64
 	torrents       map[string]*torrentLifecycle
 	nextGeneration uint64
+	// writeTick orders staging buffers by the last chunk written to them, so a
+	// budget that has to reclaim a buffer picks the one nobody is feeding.
+	writeTick uint64
+	// stagingLimit and stagingBytes bound the staging set. A limit of zero
+	// leaves it unbounded, which is what a caller that supplies no budget gets.
+	stagingLimit   int64
+	stagingBytes   int64
+	stagingDropped uint64
+	droppedBytes   int64
 	closed         bool
 }
 
@@ -116,21 +126,49 @@ var _ storage.ClientImplCloser = (*Store)(nil)
 
 var errTorrentClosed = errors.New("piecestore: torrent is closed")
 
+// Option configures a Store.
+type Option func(*Store)
+
+// WithStagingLimit bounds the bytes held by the buffers of in-flight pieces.
+//
+// A piece that is being downloaded is staged before it is verified, so its
+// buffer lives outside the cache's capacity accounting and is released only
+// when the piece completes, fails, or its torrent closes. A download that
+// stops being fed — a peer that went away, a reader that gave up — leaves its
+// buffer behind for the rest of the torrent's lifetime, so without a limit the
+// staging set grows with every piece the session ever started. A limit
+// reclaims the least recently written buffers to make room for a new one. A
+// limit of zero or less leaves staging unbounded.
+func WithStagingLimit(bytes int64) Option {
+	return func(s *Store) {
+		if bytes > 0 {
+			s.stagingLimit = bytes
+		}
+	}
+}
+
 // New returns a store backed by c. Every piece lives in c until it is evicted.
-func New(c *cache.Cache, logger *slog.Logger) *Store {
+func New(c *cache.Cache, logger *slog.Logger, opts ...Option) *Store {
 	if logger == nil {
 		logger = logging.Discard()
 	}
-	return &Store{
+	store := &Store{
 		capacity:      c.Capacity(),
 		cache:         c,
 		logger:        logger,
 		staging:       make(map[cache.Key]*stagingBuffer),
 		lastRead:      make(map[cache.Key]uint64),
+		lastWrite:     make(map[cache.Key]uint64),
 		epochs:        make(map[cache.Key]uint64),
 		verifiedEpoch: make(map[cache.Key]uint64),
 		torrents:      make(map[string]*torrentLifecycle),
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(store)
+		}
+	}
+	return store
 }
 
 // OpenTorrent binds the store to one torrent. A torrent whose piece length does
@@ -211,12 +249,17 @@ func (s *Store) closeTorrentLocked(torrent string, lifecycle *torrentLifecycle) 
 	delete(s.torrents, torrent)
 	for key := range s.staging {
 		if key.Torrent == torrent {
-			delete(s.staging, key)
+			s.dropStagingLocked(key)
 		}
 	}
 	for key := range s.lastRead {
 		if key.Torrent == torrent {
 			delete(s.lastRead, key)
+		}
+	}
+	for key := range s.lastWrite {
+		if key.Torrent == torrent {
+			delete(s.lastWrite, key)
 		}
 	}
 	for key := range s.epochs {
@@ -231,17 +274,103 @@ func (s *Store) closeTorrentLocked(torrent string, lifecycle *torrentLifecycle) 
 	}
 }
 
-// StagingStats reports how many pieces currently have a staging buffer and how
-// many bytes those buffers occupy. It is an internal observation point for
-// tests: staging is intentionally outside the cache's hard capacity accounting.
-func (s *Store) StagingStats() (pieces int, bytes int64) {
+// StagingStats is the observation point of the in-flight piece buffers.
+//
+// Staging sits outside the cache's capacity accounting, so these are the only
+// numbers that show the memory a download holds before its piece is verified.
+// The runtime statistics report them next to the cache gauges.
+type StagingStats struct {
+	// Pieces is how many pieces currently have a staging buffer.
+	Pieces int
+	// Bytes is how much memory those buffers occupy.
+	Bytes int64
+	// LimitBytes is the budget they are kept under, or zero when unbounded.
+	LimitBytes int64
+	// Dropped and DroppedBytes count the buffers a budget reclaimed, which is
+	// otherwise invisible: a reclaimed buffer only costs the download of the
+	// piece it belonged to.
+	Dropped      uint64
+	DroppedBytes int64
+}
+
+// StagingStats reports how many pieces currently have a staging buffer, how
+// many bytes those buffers occupy, and what the budget did.
+func (s *Store) StagingStats() StagingStats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, buf := range s.staging {
-		pieces++
-		bytes += int64(len(buf.data))
+	return StagingStats{
+		Pieces:       len(s.staging),
+		Bytes:        s.stagingBytes,
+		LimitBytes:   s.stagingLimit,
+		Dropped:      s.stagingDropped,
+		DroppedBytes: s.droppedBytes,
 	}
-	return pieces, bytes
+}
+
+// makeStagingRoomLocked reclaims buffers until a buffer of length bytes fits
+// the budget. The buffer of the piece about to be staged is never reclaimed,
+// and a piece larger than the whole budget is staged anyway: the budget bounds
+// the memory a session parks on downloads nobody feeds, and refusing the
+// buffer would stall a download that is being read.
+func (s *Store) makeStagingRoomLocked(key cache.Key, length int64) {
+	if s.stagingLimit <= 0 {
+		return
+	}
+	for s.stagingBytes+length > s.stagingLimit {
+		victim, ok := s.stalestStagingLocked(key)
+		if !ok {
+			return
+		}
+		held := int64(len(s.staging[victim].data))
+		s.dropStagingLocked(victim)
+		s.stagingDropped++
+		s.droppedBytes += held
+	}
+}
+
+// stalestStagingLocked returns the buffer that has gone longest without a
+// write, ignoring the piece named by skip. Reclaiming the stalest buffer spares
+// the pieces a peer is feeding, so a reclaim costs the download of a piece that
+// had already stalled instead of restarting a live one. The scan is bounded by
+// the number of pieces staging at once.
+func (s *Store) stalestStagingLocked(skip cache.Key) (cache.Key, bool) {
+	var (
+		victim    cache.Key
+		victimAge uint64
+		found     bool
+	)
+	for key := range s.staging {
+		if key == skip {
+			continue
+		}
+		age := s.writeTick - s.lastWrite[key]
+		if !found || age > victimAge {
+			victim, victimAge, found = key, age, true
+		}
+	}
+	return victim, found
+}
+
+// dropStagingLocked releases one staging buffer and the bookkeeping that
+// belongs to it. A piece whose buffer is dropped is reported as missing by the
+// next read, so anacrolix downloads it again instead of hashing the zero fill
+// of a buffer nobody finished.
+func (s *Store) dropStagingLocked(key cache.Key) {
+	buffer, ok := s.staging[key]
+	if !ok {
+		return
+	}
+	delete(s.staging, key)
+	delete(s.lastRead, key)
+	delete(s.lastWrite, key)
+	s.stagingBytes -= int64(len(buffer.data))
+}
+
+// touchStagingLocked records that key is being fed, so a reclaim pass picks a
+// buffer that is not.
+func (s *Store) touchStagingLocked(key cache.Key) {
+	s.writeTick++
+	s.lastWrite[key] = s.writeTick
 }
 
 func (s *Store) epoch(key cache.Key) uint64 {
@@ -291,7 +420,9 @@ func (s *Store) Close() error {
 	}
 	s.torrents = make(map[string]*torrentLifecycle)
 	s.staging = make(map[cache.Key]*stagingBuffer)
+	s.stagingBytes = 0
 	s.lastRead = make(map[cache.Key]uint64)
+	s.lastWrite = make(map[cache.Key]uint64)
 	s.epochs = make(map[cache.Key]uint64)
 	s.verifiedEpoch = make(map[cache.Key]uint64)
 	return nil
@@ -427,6 +558,7 @@ func (p *piece) WriteAt(b []byte, off int64) (int, error) {
 	}
 	buf := s.staging[p.key]
 	if buf == nil {
+		s.makeStagingRoomLocked(p.key, p.length)
 		s.nextGeneration++
 		s.epochs[p.key] = s.nextGeneration
 		buf = &stagingBuffer{generation: s.nextGeneration, data: make([]byte, p.length)}
@@ -436,12 +568,14 @@ func (p *piece) WriteAt(b []byte, off int64) (int, error) {
 		s.cache.Remove(p.key)
 		delete(s.lastRead, p.key)
 		s.staging[p.key] = buf
+		s.stagingBytes += int64(len(buf.data))
 	}
 	p.generation = buf.generation
 	if off < 0 || off+int64(len(b)) > int64(len(buf.data)) {
 		return 0, fmt.Errorf("piecestore: write [%d,%d) outside piece length %d", off, off+int64(len(b)), p.length)
 	}
 	buf.write(off, b)
+	s.touchStagingLocked(p.key)
 	return len(b), nil
 }
 
@@ -470,8 +604,7 @@ func (p *piece) MarkComplete() error {
 	if !buf.covers(0, p.length) {
 		return io.ErrUnexpectedEOF
 	}
-	delete(s.staging, p.key)
-	delete(s.lastRead, p.key)
+	s.dropStagingLocked(p.key)
 	delete(s.verifiedEpoch, p.key)
 	// Keep Store.mu through Put so CloseTorrent cannot invalidate the cache
 	// between promotion validation and the insertion itself.
@@ -494,8 +627,7 @@ func (p *piece) markNotComplete(beforeRemove func()) error {
 		return errTorrentClosed
 	}
 	if buf := s.staging[p.key]; buf != nil && p.generation != 0 && buf.generation == p.generation {
-		delete(s.staging, p.key)
-		delete(s.lastRead, p.key)
+		s.dropStagingLocked(p.key)
 	}
 	if beforeRemove != nil {
 		beforeRemove()
