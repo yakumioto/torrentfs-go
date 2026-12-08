@@ -108,6 +108,10 @@ _Avoid_: 加种中、下载元数据状态
 既没有被读取、也没有可上传内容、也不在抓取元数据的种子处于的状态；不持有 peer 连接。
 _Avoid_: 停止、无活动状态
 
+**无人下载** (Nobody Downloading)：
+种子列表里按连接状态 `idle` 过滤的一种说法：既没被读取、也没有可上传内容、也不在抓取元数据。它判定的是当前使用情况，不表示没人曾经下载过，也不表示这个种子做不了种。
+_Avoid_: 无人做种、死种、失效种子
+
 ## 取片
 
 **前瞻读取** (Prefetch)：
@@ -149,6 +153,26 @@ _Avoid_: lab、测试功能、插件
 **上传统计实验** (Upload Statistics Experiment)：
 由 `[experiments.upload]` 承载的上报上传量改写实验（baseline / inject / amplify）；默认 baseline，运行中只改模式及其参数，种子与日志设置重启生效。页面文案也简称「上传实验」。
 _Avoid_: 伪造上传、刷流、lab
+
+**做种声明** (Seeding Claim)：
+运维人员给单个种子打的「当作 seeder」标记，存在该种子的 sidecar 里并随重启保留；与种子是否真的完整无关。它只是一个标记，是否真的上报由做种声明实验的模式决定。
+_Avoid_: 做种状态、已做种、保种标记
+
+**做种声明实验** (Seeding Claim Experiment)：
+由 `[experiments.seeding]` 承载的实验：baseline 只记录声明、announce 报告真实剩余字节；claim 让被声明的种子在 announce 里把剩余字节报成 0。模式可热应用，未声明的种子在两种模式下都不被改写。
+_Avoid_: 假做种、刷做种、刷积分
+
+**剩余字节** (Left)：
+announce 里告知 tracker「还差多少字节才算完整」的值；元数据未取到时按 BEP 3 的兼容约定报 `2^63-1`，而不是负数。
+_Avoid_: 剩余量、left 值
+
+**真实剩余字节** (Real Left)：
+本次 announce 实际计算出的剩余字节数，与种子在缓存与磁盘上的真实完整度一致。
+_Avoid_: 真剩余、实际 left
+
+**上报剩余字节** (Reported Left)：
+announce 里实际发给 tracker 的剩余字节数；做种声明实验的 claim 模式会把它改写成 0，此时它与真实剩余字节是两个不同的数。
+_Avoid_: 虚报 left、假剩余
 
 **真实上传量** (Real Uploaded)：
 本次进程实际发送给其他 peer 的 payload 字节数；只在内存中计数，进程重启后归零。
