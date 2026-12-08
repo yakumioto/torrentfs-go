@@ -9,6 +9,7 @@ import type {
   Operation,
   PruneResult,
   RuntimeStats,
+  SeedingExperimentView,
   SubtitleUploadResponse,
   Torrent,
   TorrentStatus,
@@ -169,6 +170,14 @@ export class ApiClient {
     });
   }
 
+  setSeedingClaim(id: string, claimed: boolean, signal?: AbortSignal): Promise<Torrent> {
+    return this.request<Torrent>(`/torrents/${encodeURIComponent(id)}/seeding-claim`, {
+      method: 'PUT',
+      body: JSON.stringify({ claimed }),
+      signal,
+    });
+  }
+
   pruneTorrents(olderThanDays: number, signal?: AbortSignal): Promise<PruneResult> {
     return this.request<PruneResult>('/torrents/prune', {
       method: 'POST',
@@ -183,6 +192,10 @@ export class ApiClient {
 
   getExperiment(signal?: AbortSignal): Promise<ExperimentView> {
     return this.request<ExperimentView>('/experiments/upload', { signal });
+  }
+
+  getSeedingExperiment(signal?: AbortSignal): Promise<SeedingExperimentView> {
+    return this.request<SeedingExperimentView>('/experiments/seeding', { signal });
   }
 
   private async request<T>(path: string, init: RequestInit = {}, options: RequestOptions = {}): Promise<T> {

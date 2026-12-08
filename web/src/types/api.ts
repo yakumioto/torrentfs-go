@@ -9,12 +9,25 @@ export interface Torrent {
   name: string;
   category: string;
   state: string;
+  /**
+   * The connection state the session's allocator assigned to the torrent:
+   * idle, probe, uploading, reading, or metadata. It says whether the torrent
+   * is being used right now, which state cannot: state is a lifecycle stage,
+   * not a usage class. A value this build does not know is shown as 未知.
+   */
+  activity: string;
   total_bytes: number;
   downloaded_bytes: number;
   uploaded_bytes: number;
   cached_bytes: number;
   created_at: string;
   favorite: boolean;
+  /**
+   * The operator's experimental claim that the torrent is seeding. It is what
+   * the operator marked, not what a tracker was told: the seeding experiment
+   * mode decides whether the claim reaches an announce at all.
+   */
+  seeding_claim: boolean;
   error?: string;
 }
 
@@ -186,6 +199,32 @@ export interface ExperimentView {
   startup_reported_uploaded_bytes?: number;
   totals: ExperimentTotals;
   torrents: ExperimentTorrentStat[];
+}
+
+/**
+ * The arm of the seeding claim experiment. `baseline` only records the
+ * operator's claim, `claim` reports a claimed torrent's remaining bytes as
+ * zero in HTTP(S) tracker announces. Claiming is therefore never the same as
+ * actually seeding.
+ */
+export type SeedingExperimentMode = 'baseline' | 'claim';
+
+export interface SeedingExperimentTorrent {
+  info_hash: string;
+  /** The operator's claim, persisted with the torrent sidecar. */
+  claimed: boolean;
+  /** Remaining bytes the client computed for the last announce; zero before the first. */
+  real_left_bytes: number;
+  /** What that announce actually sent: zero while the claim is reported, otherwise equal to real. */
+  reported_left_bytes: number;
+  /** RFC3339 timestamp of the last announce; may be null when unknown. */
+  last_announce_at?: string | null;
+}
+
+export interface SeedingExperimentView {
+  mode: SeedingExperimentMode | string;
+  /** Every registered torrent, not only the claimed ones. */
+  torrents: SeedingExperimentTorrent[];
 }
 
 /** Where a configuration value came from, in precedence order. */

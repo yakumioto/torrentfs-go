@@ -9,12 +9,14 @@ function torrent(overrides: Partial<Torrent> = {}): Torrent {
     name: 'Ubuntu image',
     category: '',
     state: 'ready',
+    activity: 'idle',
     total_bytes: 100,
     downloaded_bytes: 0,
     uploaded_bytes: 0,
     cached_bytes: 25,
     created_at: '2026-09-17T00:00:00Z',
     favorite: false,
+    seeding_claim: false,
     ...overrides,
   };
 }
@@ -58,5 +60,21 @@ describe('torrent dashboard filters', () => {
       torrent({ id: 'error', state: 'error' }),
     ];
     expect(summarizeTorrents(torrents)).toEqual({ total: 4, ready: 2, error: 1 });
+  });
+
+  it('treats only the idle activity as nobody downloading', () => {
+    expect(matchesTorrentFilter(torrent({ activity: 'idle' }), 'idle')).toBe(true);
+    expect(matchesTorrentFilter(torrent({ activity: 'uploading' }), 'idle')).toBe(false);
+    expect(matchesTorrentFilter(torrent({ activity: 'reading' }), 'idle')).toBe(false);
+    expect(matchesTorrentFilter(torrent({ activity: 'metadata' }), 'idle')).toBe(false);
+    expect(matchesTorrentFilter(torrent({ activity: 'unknown-value' }), 'idle')).toBe(false);
+    expect(matchesTorrentFilter(torrent({ activity: 'uploading', state: 'ready' }), 'ready')).toBe(true);
+
+    const torrents = [
+      torrent({ id: 'quiet', activity: 'idle' }),
+      torrent({ id: 'probe', activity: 'probe' }),
+      torrent({ id: 'busy', activity: 'uploading' }),
+    ];
+    expect(filterTorrents(torrents, '', 'idle').map((item) => item.id)).toEqual(['quiet']);
   });
 });

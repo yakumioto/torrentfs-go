@@ -1,6 +1,6 @@
 import type { Torrent } from '../types/api';
 
-export type TorrentFilter = 'all' | 'ready' | 'error' | 'favorite';
+export type TorrentFilter = 'all' | 'ready' | 'idle' | 'error' | 'favorite';
 
 export interface TorrentSummary {
   total: number;
@@ -21,6 +21,10 @@ export function matchesTorrentFilter(torrent: Torrent, filter: TorrentFilter): b
   switch (filter) {
     case 'ready':
       return torrent.state === 'ready';
+    case 'idle':
+      // Idle is the allocator's answer that nothing is reading, uploading,
+      // cached, or fetching metadata right now: nobody is downloading it.
+      return torrent.activity === 'idle';
     case 'error':
       return torrent.state === 'error' || torrent.state === 'delete_failed';
     case 'favorite':

@@ -9,7 +9,7 @@ import { CategoryManagementDialog } from '../components/dialogs/CategoryManageme
 import { PruneTorrentsDialog } from '../components/dialogs/PruneTorrentsDialog';
 import { ExperimentSummaryCard } from '../components/experiments/ExperimentSummaryCard';
 import { TorrentList } from '../components/torrents/TorrentList';
-import { useExperiment, useRuntimeStats, useTorrentList } from '../queries/hooks';
+import { useExperiment, useRuntimeStats, useSeedingExperiment, useTorrentList } from '../queries/hooks';
 import { filterTorrents, summarizeTorrents, type TorrentFilter } from '../queries/filter';
 import {
   DEFAULT_TORRENT_SORT,
@@ -25,6 +25,7 @@ import { usePageVisible } from '../utils/visibility';
 const FILTERS: Array<{ value: TorrentFilter; label: string }> = [
   { value: 'all', label: '全部' },
   { value: 'ready', label: '就绪' },
+  { value: 'idle', label: '无人下载' },
   { value: 'error', label: '错误' },
   { value: 'favorite', label: '收藏' },
 ];
@@ -41,6 +42,7 @@ export function DashboardPage() {
   const query = useTorrentList(auth.api, auth.isReady && visible);
   const statsQuery = useRuntimeStats(auth.api, auth.isReady && visible);
   const experimentQuery = useExperiment(auth.api, auth.isReady && visible);
+  const seedingQuery = useSeedingExperiment(auth.api, auth.isReady && visible);
   const sourceTorrents = query.data;
   const filteredTorrents = useMemo(() => filterTorrents(sourceTorrents ?? [], search, filter), [filter, search, sourceTorrents]);
   const torrents = useMemo(() => sortTorrents(filteredTorrents, sort), [filteredTorrents, sort]);
@@ -136,7 +138,7 @@ export function DashboardPage() {
         </div>
       )}
 
-      <ExperimentSummaryCard query={experimentQuery} />
+      <ExperimentSummaryCard query={experimentQuery} seedingQuery={seedingQuery} />
 
       <section aria-label="任务摘要" className={styles.summary}>
         <div className={styles.summaryCard}>

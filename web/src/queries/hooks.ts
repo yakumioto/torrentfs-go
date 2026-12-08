@@ -11,6 +11,7 @@ import type {
   Operation,
   PruneResult,
   RuntimeStats,
+  SeedingExperimentView,
   SubtitleUploadResponse,
   Torrent,
   TorrentStatus,
@@ -393,6 +394,25 @@ export function useSetFavorite(api: ApiClient) {
   });
 }
 
+/**
+ * Sets or clears the experimental seeding claim. The claim is part of every
+ * torrent representation, so the detail cache is replaced with the response and
+ * both the list and the status snapshot — which carries the torrent the pages
+ * render — are refetched; the seeding experiment view keeps its own poll.
+ */
+export function useSetSeedingClaim(api: ApiClient) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, claimed, signal }: { id: string; claimed: boolean; signal?: AbortSignal }) =>
+      api.setSeedingClaim(id, claimed, signal),
+    onSuccess: (torrent: Torrent) => {
+      queryClient.setQueryData(queryKeys.torrent(torrent.id), torrent);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.torrents });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.torrentStatus(torrent.id) });
+    },
+  });
+}
+
 export function usePruneTorrents(api: ApiClient) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -408,6 +428,12 @@ export function usePruneTorrents(api: ApiClient) {
 }
 
 /**
+ * Both experiment views move only at announce time, which is faster than the
+ * torrent list's own refresh, so they poll at the same shorter cadence.
+ */
+const EXPERIMENT_POLL_INTERVAL = 2000;
+
+/**
  * Live view of the experimental synthetic-upload harness. The counters grow
  * with every tracker announce, so the dashboard polls faster than the torrent
  * list to keep the displayed totals close to what the tracker just received.
@@ -417,7 +443,25 @@ export function useExperiment(api: ApiClient, enabled: boolean) {
     queryKey: queryKeys.experiments,
     queryFn: ({ signal }) => api.getExperiment(signal),
     enabled,
-    refetchInterval: 2000,
+    refetchInterval: EXPERIMENT_POLL_INTERVAL,
+    refetchIntervalInBackground: false,
+    retry: shouldRetry,
+    retryDelay,
+  });
+}
+
+/**
+ * Live view of the seeding claim experiment: the mode in force and, for every
+ * registered torrent, the claim next to the remaining bytes its last announce
+ * really carried and what it reported instead. Both only change on announce, so
+ * the poll matches the upload experiment rather than the torrent list.
+ */
+export function useSeedingExperiment(api: ApiClient, enabled: boolean) {
+  return useQuery<SeedingExperimentView>({
+    queryKey: queryKeys.seedingExperiment,
+    queryFn: ({ signal }) => api.getSeedingExperiment(signal),
+    enabled,
+    refetchInterval: EXPERIMENT_POLL_INTERVAL,
     refetchIntervalInBackground: false,
     retry: shouldRetry,
     retryDelay,
