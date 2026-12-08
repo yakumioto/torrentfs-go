@@ -41,6 +41,9 @@ const (
 	// experimentsUploadModePath is the configuration key that selects the
 	// reporting model of the upload statistics experiment.
 	experimentsUploadModePath = "experiments.upload.mode"
+	// experimentsSeedingModePath is the configuration key that selects whether
+	// a claimed torrent reports itself as a seeder.
+	experimentsSeedingModePath = "experiments.seeding.mode"
 )
 
 // Filesystem groups the settings that describe the file output as a whole.

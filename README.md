@@ -19,6 +19,7 @@
 - **配置页面**：按分类查看与编辑全部配置项，显示文件值、生效值、来源、类型、默认值与说明，并标注「立即生效」或「重启生效」；一次保存完成整体校验、写回与热应用，支持搜索、改动预览、危险项二次确认与外部修改冲突保护。
 - **配置热重载**：进程轮询配置文件摘要，手工编辑或 ConfigMap 更新会走与保存相同的「加载 → 校验 → 应用」路径；非法内容保留当前生效配置并显示失败原因。
 - **上传统计实验**：常驻运行、默认 baseline，可在配置页面「实验」分类切换 inject / amplify 并调整参数；仪表盘首页的实验摘要卡展示当前参数与真实/上报对照。
+- **做种声明实验**：逐种子标记「做种声明」，默认 baseline（只记录、不上报）；`claim` 模式让被标记的种子在 announce 里把剩余字节报成 0，用于测量 PT 站对这类异常的审查行为。种子列表提供「无人下载」筛选，`GET /api/v1/experiments/seeding` 给出每个种子的真实/上报剩余对照。
 - **可选 STRM**：在原文件共享之外生成 `.strm` 文件，内容是一行签名 HTTP 直链，支持 Range / HEAD。
 - **单二进制**：Web UI 内嵌；Docker 镜像以非 root（`1000:1000`）运行。
 
@@ -149,7 +150,7 @@ strm = "off"
 - 每个配置项都有对应的环境变量，由配置项点路径机械派生：点路径转大写、`.` 换成 `_`、加 `TORRENTFS_` 前缀。例如 `http.auth.token_ttl` → `TORRENTFS_HTTP_AUTH_TOKEN_TTL`，`cache.capacity` → `TORRENTFS_CACHE_CAPACITY`。没有例外。
 - **配置文件入口**：`TORRENTFS_CONFIG` 指定配置文件路径，`-config` 参数优先于它。**不做隐式搜索路径**：不指定就是不带配置文件启动，不会去猜某个路径。
 - **热应用与热重载**：配置文件加载后即生效。配置页面（`/config`）保存时依次完成整体校验、原子写回与热应用；进程另外每约 2 秒检查配置文件摘要，外部编辑或 ConfigMap 更新会走同一条「加载 → 校验 → 应用」路径。可热应用的配置项立即作用于运行中进程，其余写回后标记「重启生效」。
-- 可热应用的是 17 个配置项：`log.level`、`http.max_upload_size`、`http.auth.token_ttl`、`connections.reading_conns`、`connections.uploading_conns`、`connections.read_grace`、`upload_rate.limit`、`upload_rate.schedule_start`、`upload_rate.schedule_end`、`experiments.upload.mode`、`experiments.upload.rate`、`experiments.upload.multiplier`、`experiments.upload.jitter`、`experiments.upload.cap`、`handoff.transmission.url`、`handoff.transmission.username`、`handoff.transmission.password`。其余配置项重启生效；`password` 不热应用，因为 HTTP 与 SMB 共用同一个口令，热改会让两个输出不一致。这份清单与 schema 的 `hotapply` 标签由 Go 测试逐项比对。
+- 可热应用的是 18 个配置项：`log.level`、`http.max_upload_size`、`http.auth.token_ttl`、`connections.reading_conns`、`connections.uploading_conns`、`connections.read_grace`、`upload_rate.limit`、`upload_rate.schedule_start`、`upload_rate.schedule_end`、`experiments.seeding.mode`、`experiments.upload.mode`、`experiments.upload.rate`、`experiments.upload.multiplier`、`experiments.upload.jitter`、`experiments.upload.cap`、`handoff.transmission.url`、`handoff.transmission.username`、`handoff.transmission.password`。其余配置项重启生效；`password` 不热应用，因为 HTTP 与 SMB 共用同一个口令，热改会让两个输出不一致。这份清单与 schema 的 `hotapply` 标签由 Go 测试逐项比对。
 - 外部编辑未通过校验时，进程保留最近一次成功加载的配置，页面显示最近一次自动重载的时间与失败原因；页面自己写回不会触发重载。环境变量在热重载时不会重新读取，重载只是「同一环境 + 新文件」的重新合并。
 - **配置页面写回需要可写配置文件**：进程必须对配置文件及其所在目录都有写权限；原子写回会在同目录创建临时文件、保留上一份 `.bak`，并沿用原文件权限。镜像默认把 `/etc/torrentfs` 交给运行用户（`1000:1000`），Compose 模板用命名卷 `torrentfs-config` 持久化；只读挂载、只读根文件系统，或卷属主与自定义 `PUID/PGID` 不一致时，页面降级为只读并显示原因（`file_not_writable`），保存不会写入，进程继续使用当前配置。
 - **只读原因**：整页或单个配置项不可编辑时以稳定的机器可读 code 区分——环境变量覆盖（`environment_override`，键级）、口令（`secret`，键级；值从不显示、不可编辑，保存其他配置时原样保留）、未加载配置文件（`not_configured`，整页）与配置文件不可写（`file_not_writable`，整页）。没有配置文件启动时，上传限速与实验设置也只能在带配置文件启动后管理。
@@ -164,6 +165,7 @@ strm = "off"
 
 - `/config` 配置页面左侧是常驻分类导航，右侧是可搜索的单页内容区；支持搜索、改动预览（同时显示旧值与新值）、脏状态离开提醒与危险项二次确认；保存后按「已生效 / 重启后生效」分组展示结果，并显示最近一次保存与自动重载的状态。
 - 实验配置集中在「实验」分类，可从 `/config#experiments` 深链直达。实验的实时数据——当前运行参数与真实/上报上传的对照——展示在仪表盘首页的实验摘要卡上，卡片提供跳转到该分类的「修改实验设置」按钮；种子详情页保留同一组对照数据。独立的只读监控页（`/experiments`）已下线，不再提供，其内容已并入仪表盘实验摘要卡（见 [ADR-0006](docs/adr/0006-remove-experiments-monitor-page.md)）。
+- 做种声明实验（`[experiments.seeding]`）与上传统计实验是同一套形态：常驻、默认 baseline、`mode` 可热应用。声明本身是逐种子的运维标记，存在该种子的 sidecar 里并随重启保留；只有 `mode = "claim"` 时才在 announce 里改写剩余字节，所以「已声明」与「已上报」是两件事。种子列表的「无人下载」筛选按连接状态 `idle` 判定，`GET /api/v1/experiments/seeding` 并列展示每个种子的真实与上报剩余字节。
 - 不可编辑的配置项与只读部署会在页面上给出具体原因（环境变量覆盖、`password`、没有配置文件、配置文件不可写）；外部修改导致的保存冲突以 `409` 提示并要求重新读取，不会覆盖磁盘上的改动。页面没有重启按钮，需要重启的改动会在保存结果中单独列出。
 
 ### 配置项速查
@@ -219,6 +221,7 @@ strm = "off"
 | `experiments.upload.seed` | `TORRENTFS_EXPERIMENTS_UPLOAD_SEED` | `0` | Seed fixes the random jitter sequence for reproducible runs. Zero lets the process choose one. The seed is fixed at startup; a new value takes effect after a restart. |
 | `experiments.upload.announce_log` | `TORRENTFS_EXPERIMENTS_UPLOAD_ANNOUNCE_LOG` | `` | AnnounceLog is the JSON Lines file that receives one record per tracker announce. Empty disables it. The file is opened at startup; a new value takes effect after a restart. |
 | `experiments.upload.peer_sample_interval` | `TORRENTFS_EXPERIMENTS_UPLOAD_PEER_SAMPLE_INTERVAL` | `0s` | PeerSampleInterval is how often peer activity is sampled into the announce log. It is read at startup; a new value takes effect after a restart. |
+| `experiments.seeding.mode` | `TORRENTFS_EXPERIMENTS_SEEDING_MODE` | `baseline` | Mode selects what the announce reports for a claimed torrent: baseline reports the client's real remaining bytes, the control arm that measures the claim without sending it; claim reports zero, the anomaly under test. It defaults to baseline, and a torrent that is not claimed is never rewritten in either mode. The experiment belongs to a tracker the operator runs: pointing claim mode at a third-party tracker misreports that tracker's statistics. |
 | `handoff.transmission.url` | `TORRENTFS_HANDOFF_TRANSMISSION_URL` | `` | URL is the Transmission RPC endpoint, for example http://127.0.0.1:9091/transmission/rpc. An empty value disables the handoff feature. The endpoint is applied without a restart. |
 | `handoff.transmission.username` | `TORRENTFS_HANDOFF_TRANSMISSION_USERNAME` | `` | Username is the HTTP basic authentication user name of the RPC endpoint. Transmission without authentication leaves it empty. |
 | `handoff.transmission.password` | `TORRENTFS_HANDOFF_TRANSMISSION_PASSWORD` | `` | Password is the HTTP basic authentication password of the RPC endpoint. Transmission without authentication leaves it empty. |

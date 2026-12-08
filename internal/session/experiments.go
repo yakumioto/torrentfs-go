@@ -7,6 +7,8 @@ import (
 	"sort"
 	"time"
 
+	"github.com/anacrolix/torrent/metainfo"
+
 	"github.com/yakumioto/torrentfs-go/internal/config"
 	"github.com/yakumioto/torrentfs-go/internal/experiments"
 )
@@ -41,6 +43,17 @@ func WithExperiment(settings experiments.Settings) Option {
 	return func(options *sessionOptions) {
 		settings := settings
 		options.experimentSettings = &settings
+	}
+}
+
+// WithSeedingExperiment sets the seeding claim experiment settings the session
+// starts with. The experiment itself is always on; without the option the
+// session starts in the baseline arm, which records claims without acting on
+// them.
+func WithSeedingExperiment(settings experiments.SeedingRuntimeSettings) Option {
+	return func(options *sessionOptions) {
+		settings := settings
+		options.seedingSettings = &settings
 	}
 }
 
@@ -181,9 +194,109 @@ func (s *Session) SetExperimentSettings(ctx context.Context, settings experiment
 	return normalized, nil
 }
 
-// experimentHotApplyKeys are the [experiments.upload] keys the running
-// reporter can replace without a restart. The seed, the announce log, and the
-// peer sample interval stay fixed for the lifetime of the process, so they are
+// SeedingExperimentTorrentStatus is one torrent's seeding claim and the
+// remaining bytes its last announce reported. Torrents that have not announced
+// yet carry a zero LastAnnounceAt.
+type SeedingExperimentTorrentStatus struct {
+	InfoHash string
+	// Claimed reports the operator's claim, which is persisted with the torrent.
+	Claimed bool
+	// RealLeft is the remaining bytes the client computed for the last announce;
+	// zero before the first one.
+	RealLeft int64
+	// ReportedLeft is what that announce actually sent. It is zero while the
+	// claim is sent, and equal to RealLeft otherwise.
+	ReportedLeft   int64
+	LastAnnounceAt time.Time
+}
+
+// SeedingExperimentStatus is the management API's view of the seeding claim
+// experiment.
+type SeedingExperimentStatus struct {
+	Settings experiments.SeedingRuntimeSettings
+	Torrents []SeedingExperimentTorrentStatus
+}
+
+// SeedingExperimentStatus returns the seeding claim mode and the per-torrent
+// claim, real remaining bytes, and reported remaining bytes.
+//
+// Every registered torrent is reported, not only the claimed ones and not only
+// the ones that announced: the claim is what the operator set, and the mode
+// decides what it does, so both are needed to read a run.
+func (s *Session) SeedingExperimentStatus() SeedingExperimentStatus {
+	s.mu.RLock()
+	state := s.experiment
+	hashes := make([]metainfo.Hash, 0, len(s.torrents))
+	for hash := range s.torrents {
+		hashes = append(hashes, hash)
+	}
+	s.mu.RUnlock()
+	if state == nil {
+		return SeedingExperimentStatus{
+			Settings: experiments.DefaultSeedingSettings(),
+			Torrents: []SeedingExperimentTorrentStatus{},
+		}
+	}
+	states := state.reporter.SeedingStates()
+	torrents := make([]SeedingExperimentTorrentStatus, 0, len(hashes))
+	for _, hash := range hashes {
+		hexHash := hash.HexString()
+		entry := SeedingExperimentTorrentStatus{InfoHash: hexHash, Claimed: s.ClaimedSeeding(hexHash)}
+		if announced, ok := states[hexHash]; ok {
+			entry.RealLeft = announced.RealLeft
+			entry.ReportedLeft = announced.ReportedLeft
+			entry.LastAnnounceAt = announced.LastAnnounceAt
+		}
+		torrents = append(torrents, entry)
+	}
+	sort.Slice(torrents, func(i, j int) bool { return torrents[i].InfoHash < torrents[j].InfoHash })
+	return SeedingExperimentStatus{
+		Settings: state.reporter.SeedingRuntimeSettings(),
+		Torrents: torrents,
+	}
+}
+
+// SetSeedingExperimentSettings validates and applies the seeding claim mode and
+// returns the normalized value. It changes only the running reporter: the
+// configuration file is the sole persistence.
+//
+// A mode switch is recorded in the announce log, so a run that changed modes
+// mid-flight stays readable line by line.
+func (s *Session) SetSeedingExperimentSettings(ctx context.Context, settings experiments.SeedingRuntimeSettings) (experiments.SeedingRuntimeSettings, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return experiments.SeedingRuntimeSettings{}, err
+	}
+	normalized, err := experiments.NormalizeSeedingRuntimeSettings(settings)
+	if err != nil {
+		return experiments.SeedingRuntimeSettings{}, fmt.Errorf("%w: %v", ErrInvalidExperimentSettings, err)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureActiveLocked(); err != nil {
+		return experiments.SeedingRuntimeSettings{}, err
+	}
+	state := s.experiment
+	if state == nil {
+		return experiments.SeedingRuntimeSettings{}, ErrInvalidExperimentSettings
+	}
+	if err := ctx.Err(); err != nil {
+		return experiments.SeedingRuntimeSettings{}, err
+	}
+	previous := state.reporter.SeedingRuntimeSettings()
+	state.reporter.SetSeedingRuntime(normalized)
+	if previous.Mode != normalized.Mode {
+		state.recorder.WriteSeedingSettings(normalized)
+	}
+	return normalized, nil
+}
+
+// experimentHotApplyKeys are the [experiments] keys the running reporter can
+// replace without a restart. The seed, the announce log, and the peer sample
+// interval stay fixed for the lifetime of the process, so they are
 // restart-required.
 var experimentHotApplyKeys = []string{
 	"experiments.upload.mode",
@@ -191,6 +304,7 @@ var experimentHotApplyKeys = []string{
 	"experiments.upload.multiplier",
 	"experiments.upload.jitter",
 	"experiments.upload.cap",
+	"experiments.seeding.mode",
 }
 
 // ExperimentApplier applies the hot-applied [experiments.upload] keys to the
@@ -217,6 +331,13 @@ func (a *ExperimentApplier) Apply(cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	_, err = a.session.SetExperimentSettings(context.Background(), settings.RuntimeSettings)
+	if _, err = a.session.SetExperimentSettings(context.Background(), settings.RuntimeSettings); err != nil {
+		return err
+	}
+	seeding, err := experiments.SeedingSettingsFrom(cfg.Experiments.Seeding)
+	if err != nil {
+		return err
+	}
+	_, err = a.session.SetSeedingExperimentSettings(context.Background(), seeding)
 	return err
 }

@@ -60,6 +60,16 @@ no_port_forwarding = true
 # client's built-in bootstrap list.
 bootstrap_nodes = []
 
+[experiments.seeding]
+# Mode selects what the announce reports for a claimed torrent: baseline
+# reports the client's real remaining bytes, the control arm that measures
+# the claim without sending it; claim reports zero, the anomaly under test.
+# It defaults to baseline, and a torrent that is not claimed is never
+# rewritten in either mode. The experiment belongs to a tracker the
+# operator runs: pointing claim mode at a third-party tracker misreports
+# that tracker's statistics.
+mode = "baseline"
+
 [experiments.upload]
 # Mode selects the reporting model: baseline, inject, or amplify. It
 # defaults to baseline, the control arm that reports the real counters.

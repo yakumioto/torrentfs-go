@@ -95,3 +95,47 @@ func newExperimentBody(status session.ExperimentStatus) experimentBody {
 func (s *Server) handleGetExperiment(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, newExperimentBody(s.backend.ExperimentStatus()))
 }
+
+// seedingExperimentTorrentBody is one torrent's seeding claim next to what its
+// last announce reported. RealLeftBytes is what the client computed;
+// ReportedLeftBytes is what the tracker saw.
+type seedingExperimentTorrentBody struct {
+	InfoHash          string     `json:"info_hash"`
+	Claimed           bool       `json:"claimed"`
+	RealLeftBytes     int64      `json:"real_left_bytes"`
+	ReportedLeftBytes int64      `json:"reported_left_bytes"`
+	LastAnnounceAt    *time.Time `json:"last_announce_at"`
+}
+
+// seedingExperimentBody is the GET /api/v1/experiments/seeding response
+// contract. The experiment is always on, so the response carries the mode in
+// force and every registered torrent; there is no enabled field.
+type seedingExperimentBody struct {
+	Mode     string                         `json:"mode"`
+	Torrents []seedingExperimentTorrentBody `json:"torrents"`
+}
+
+func newSeedingExperimentBody(status session.SeedingExperimentStatus) seedingExperimentBody {
+	body := seedingExperimentBody{
+		Mode:     string(status.Settings.Mode),
+		Torrents: []seedingExperimentTorrentBody{},
+	}
+	for _, torrent := range status.Torrents {
+		entry := seedingExperimentTorrentBody{
+			InfoHash:          torrent.InfoHash,
+			Claimed:           torrent.Claimed,
+			RealLeftBytes:     torrent.RealLeft,
+			ReportedLeftBytes: torrent.ReportedLeft,
+		}
+		if !torrent.LastAnnounceAt.IsZero() {
+			lastAnnounce := torrent.LastAnnounceAt
+			entry.LastAnnounceAt = &lastAnnounce
+		}
+		body.Torrents = append(body.Torrents, entry)
+	}
+	return body
+}
+
+func (s *Server) handleGetSeedingExperiment(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, newSeedingExperimentBody(s.backend.SeedingExperimentStatus()))
+}

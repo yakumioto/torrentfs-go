@@ -121,15 +121,26 @@ func TestApplyLegacyExperimentRuntimeKeepsEnvironmentValues(t *testing.T) {
 	}
 }
 
-// TestExperimentSessionOptionsAlwaysReturnsTheExperiment covers the contract
-// that a start always passes the experiment option to the session.
-func TestExperimentSessionOptionsAlwaysReturnsTheExperiment(t *testing.T) {
+// TestExperimentSessionOptionsAlwaysReturnsTheExperiments covers the contract
+// that a start always passes both experiment options to the session, including
+// when both run in their baseline arms.
+func TestExperimentSessionOptionsAlwaysReturnsTheExperiments(t *testing.T) {
 	options, err := experimentSessionOptions(config.Default(), testLogger())
 	if err != nil {
 		t.Fatalf("experimentSessionOptions: %v", err)
 	}
-	if len(options) != 1 {
-		t.Fatalf("got %d options, want the experiment option", len(options))
+	if len(options) != 2 {
+		t.Fatalf("got %d options, want the upload and seeding experiment options", len(options))
+	}
+}
+
+// TestExperimentSessionOptionsRejectsAnUnknownSeedingMode keeps a hand-edited
+// mode from reaching the session, where it would fail on the first announce.
+func TestExperimentSessionOptionsRejectsAnUnknownSeedingMode(t *testing.T) {
+	cfg := config.Default()
+	cfg.Experiments.Seeding = config.SeedingExperiment{Mode: "seeding"}
+	if _, err := experimentSessionOptions(cfg, testLogger()); err == nil {
+		t.Fatalf("experimentSessionOptions accepted an unknown seeding mode")
 	}
 }
 

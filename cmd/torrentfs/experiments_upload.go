@@ -21,6 +21,12 @@ func experimentSettings(cfg config.Config) (experiments.Settings, error) {
 	return experiments.SettingsFrom(cfg.Experiments.Upload)
 }
 
+// seedingExperimentSettings turns the [experiments.seeding] configuration into
+// the settings of the always-on seeding claim experiment.
+func seedingExperimentSettings(cfg config.Config) (experiments.SeedingRuntimeSettings, error) {
+	return experiments.SeedingSettingsFrom(cfg.Experiments.Seeding)
+}
+
 // legacyExperimentUpload returns the [experiments.upload] values of the
 // retired sidecar.
 //
@@ -104,5 +110,17 @@ func experimentSessionOptions(cfg config.Config, logger *slog.Logger) ([]session
 		logger.Warn("the upload statistics experiment rewrites the reported upload; only use it against a tracker you operate",
 			"mode", settings.Mode)
 	}
-	return []session.Option{session.WithExperiment(settings)}, nil
+	seeding, err := seedingExperimentSettings(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("experiments.seeding experiment: %w", err)
+	}
+	logger.Info("seeding claim experiment running", "mode", seeding.Mode)
+	if seeding.Mode != experiments.SeedingModeBaseline {
+		logger.Warn("the seeding claim experiment reports claimed torrents as seeders without their data; only use it against a tracker you operate",
+			"mode", seeding.Mode)
+	}
+	return []session.Option{
+		session.WithExperiment(settings),
+		session.WithSeedingExperiment(seeding),
+	}, nil
 }

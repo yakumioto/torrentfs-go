@@ -31,6 +31,11 @@ import (
 //
 // The client's real counters are never modified; only the value written into
 // the announce request changes.
+//
+// The same reporter owns the seeding claim experiment: for a torrent the
+// operator claimed, the "left" parameter is replaced by zero when the seeding
+// mode asks for it. The claim comes from a SeedingClaimSource, so the reporter
+// never reads the session's torrent state directly.
 type Reporter struct {
 	recorder *Recorder
 	// now is time.Now in production and a controllable clock in tests.
@@ -39,6 +44,8 @@ type Reporter struct {
 
 	mu                           sync.Mutex
 	runtime                      RuntimeSettings
+	seeding                      SeedingRuntimeSettings
+	claimSource                  SeedingClaimSource
 	byHash                       map[string]*schedule
 	startupReportedUploadedBytes int64
 }
@@ -47,6 +54,10 @@ type schedule struct {
 	lastAnnounceAt   time.Time
 	lastRealUploaded int64
 	reported         int64
+	// Seeding claim facts recorded on the same announce.
+	claimed      bool
+	realLeft     int64
+	reportedLeft int64
 }
 
 // ReportedState is one torrent's tracker-visible state at its last announce. It
@@ -68,6 +79,7 @@ func NewReporter(settings Settings, recorder *Recorder) *Reporter {
 		now:      time.Now,
 		rng:      rand.New(rand.NewSource(settings.Seed)),
 		runtime:  settings.RuntimeSettings,
+		seeding:  DefaultSeedingSettings(),
 		byHash:   make(map[string]*schedule),
 	}
 }
@@ -90,6 +102,54 @@ func (r *Reporter) RuntimeSettings() RuntimeSettings {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.runtime
+}
+
+// SetSeedingRuntime applies validated seeding claim settings to every later
+// announce. An invalid value is ignored rather than partially applied.
+func (r *Reporter) SetSeedingRuntime(settings SeedingRuntimeSettings) {
+	normalized, err := NormalizeSeedingRuntimeSettings(settings)
+	if err != nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.seeding = normalized
+}
+
+// SeedingRuntimeSettings returns the seeding claim settings currently in force.
+func (r *Reporter) SeedingRuntimeSettings() SeedingRuntimeSettings {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.seeding
+}
+
+// SetSeedingClaimSource installs the source the reporter asks about claims. A
+// nil source is valid and means no torrent is claimed.
+func (r *Reporter) SetSeedingClaimSource(source SeedingClaimSource) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.claimSource = source
+}
+
+// SeedingStates returns the seeding claim state per torrent, keyed by hex info
+// hash. It includes every torrent that announced at least once in this process,
+// claimed or not, so the real remaining bytes stay visible next to the claim.
+func (r *Reporter) SeedingStates() map[string]SeedingState {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	states := make(map[string]SeedingState, len(r.byHash))
+	for infoHash, entry := range r.byHash {
+		if entry.lastAnnounceAt.IsZero() {
+			continue
+		}
+		states[infoHashHex(infoHash)] = SeedingState{
+			Claimed:        entry.claimed,
+			RealLeft:       entry.realLeft,
+			ReportedLeft:   entry.reportedLeft,
+			LastAnnounceAt: entry.lastAnnounceAt,
+		}
+	}
+	return states
 }
 
 // ReportedStates returns the tracker-visible upload state per torrent, keyed by
@@ -121,17 +181,17 @@ func (r *Reporter) StartupReportedUploadedBytes() int64 {
 }
 
 // Director is the hook installed through
-// session.WithAnnounceRequestDirector. It rewrites only the "uploaded" query
-// parameter and leaves every other parameter, including its original encoding,
-// untouched, because private trackers may require an exact passkey query.
-// Baseline mode leaves the request unchanged but still records ground truth.
+// session.WithAnnounceRequestDirector. It rewrites only the "uploaded" and
+// "left" query parameters and leaves every other parameter, including its
+// original encoding, untouched, because private trackers may require an exact
+// passkey query. Baseline modes leave the request unchanged but still record
+// ground truth.
 func (r *Reporter) Director(request *http.Request) error {
 	if r == nil || request == nil || request.URL == nil {
 		return nil
 	}
 	rawQuery := request.URL.RawQuery
-	valueStart, valueEnd, ok := lastQueryParam(rawQuery, "uploaded")
-	if !ok {
+	if _, _, ok := lastQueryParam(rawQuery, "uploaded"); !ok {
 		// Not an announce request, or a client variant without the parameter:
 		// leave it alone rather than guessing.
 		return nil
@@ -142,27 +202,86 @@ func (r *Reporter) Director(request *http.Request) error {
 	}
 	realUploaded := parseIntParam(rawQuery, "uploaded")
 	realDownloaded := parseIntParam(rawQuery, "downloaded")
-	left := parseIntParam(rawQuery, "left")
+	realLeft := parseIntParam(rawQuery, "left")
 	event := stringParam(rawQuery, "event")
 
 	reported, realDelta, reportedDelta, mode := r.report(infoHash, realUploaded)
-	if mode != ModeBaseline {
-		request.URL.RawQuery = rawQuery[:valueStart] + strconv.FormatInt(reported, 10) + rawQuery[valueEnd:]
+	claimed, seedingMode, reportedLeft := r.seedingReport(infoHash, realLeft)
+	if reportedLeft != realLeft {
+		if valueStart, valueEnd, ok := lastQueryParam(rawQuery, "left"); ok {
+			rawQuery = rawQuery[:valueStart] + strconv.FormatInt(reportedLeft, 10) + rawQuery[valueEnd:]
+		} else {
+			// The claim has nothing to replace, so the announce keeps whatever
+			// the client sent and the record reflects it.
+			reportedLeft = realLeft
+		}
 	}
+	if mode != ModeBaseline {
+		// The offsets are resolved again after the left rewrite, which may have
+		// moved every parameter behind it.
+		if valueStart, valueEnd, ok := lastQueryParam(rawQuery, "uploaded"); ok {
+			rawQuery = rawQuery[:valueStart] + strconv.FormatInt(reported, 10) + rawQuery[valueEnd:]
+		}
+	}
+	request.URL.RawQuery = rawQuery
 	r.recorder.WriteAnnounce(AnnounceRecord{
 		Time:             r.now(),
 		InfoHash:         infoHashHex(infoHash),
 		Tracker:          request.URL.Host,
 		Event:            event,
 		Mode:             mode,
+		SeedingMode:      seedingMode,
+		SeedingClaimed:   claimed,
 		RealUploaded:     realUploaded,
 		RealDownloaded:   realDownloaded,
-		Left:             left,
+		Left:             realLeft,
+		ReportedLeft:     reportedLeft,
 		RealDelta:        realDelta,
 		ReportedUploaded: reported,
 		ReportedDelta:    reportedDelta,
 	})
 	return nil
+}
+
+// seedingReport decides what one announce reports about the seeding claim. It
+// returns the claim in force, the mode that read it, and the remaining bytes the
+// announce actually reports. A claimed torrent is rewritten only in claim mode,
+// and only when the client really had bytes left: a torrent that already reports
+// zero keeps its own value, so the rewrite never invents a claim the announce
+// did not already make.
+func (r *Reporter) seedingReport(infoHash string, realLeft int64) (claimed bool, mode SeedingMode, reportedLeft int64) {
+	r.mu.Lock()
+	mode = r.seeding.Mode
+	source := r.claimSource
+	r.mu.Unlock()
+
+	// The source is asked without the reporter lock. A session answers it from
+	// its own state, and holding both locks would order them in both directions.
+	claimed = source != nil && source.ClaimedSeeding(infoHashHex(infoHash))
+	reportedLeft = realLeft
+	if mode == SeedingModeClaim && claimed && realLeft > 0 {
+		reportedLeft = 0
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry := r.scheduleLocked(infoHash)
+	entry.claimed = claimed
+	entry.realLeft = realLeft
+	entry.reportedLeft = reportedLeft
+	return claimed, mode, reportedLeft
+}
+
+// scheduleLocked returns the per-hash entry, creating it when the torrent has
+// not been seen yet. The zero LastAnnounceAt marks an entry that has no announce
+// behind it yet.
+func (r *Reporter) scheduleLocked(infoHash string) *schedule {
+	entry := r.byHash[infoHash]
+	if entry == nil {
+		entry = &schedule{}
+		r.byHash[infoHash] = entry
+	}
+	return entry
 }
 
 // report advances one torrent's schedule and returns the reported cumulative
@@ -173,13 +292,15 @@ func (r *Reporter) report(infoHash string, realUploaded int64) (reported, realDe
 
 	mode = r.runtime.Mode
 	now := r.now()
-	current := r.byHash[infoHash]
-	if current == nil {
-		current = &schedule{lastAnnounceAt: now, lastRealUploaded: realUploaded}
+	current := r.scheduleLocked(infoHash)
+	if current.lastAnnounceAt.IsZero() {
+		// First announce in this process: every mode starts from the same place,
+		// which is what the seeding claim records too.
+		current.lastAnnounceAt = now
+		current.lastRealUploaded = realUploaded
 		if mode == ModeBaseline {
 			current.reported = realUploaded
 		}
-		r.byHash[infoHash] = current
 		if current.reported > 0 {
 			r.startupReportedUploadedBytes += current.reported
 		}

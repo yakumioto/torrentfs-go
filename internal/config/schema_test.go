@@ -549,9 +549,10 @@ func TestEnvironmentBackendIsAPlainConfigurationKey(t *testing.T) {
 // discover them without reading the source code.
 func TestEnumeratedConfigurationKeysListTheirValues(t *testing.T) {
 	want := map[string][]string{
-		"backend":                 {"none", "fuse", "smb"},
-		"smb.strm":                {"auto", "on", "off"},
-		"experiments.upload.mode": {"baseline", "inject", "amplify"},
+		"backend":                  {"none", "fuse", "smb"},
+		"smb.strm":                 {"auto", "on", "off"},
+		"experiments.upload.mode":  {"baseline", "inject", "amplify"},
+		"experiments.seeding.mode": {"baseline", "claim"},
 	}
 	for _, key := range Schema() {
 		values, ok := want[key.Path]

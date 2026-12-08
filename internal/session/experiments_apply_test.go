@@ -31,6 +31,7 @@ func TestExperimentApplierHotAppliesRuntimeSettings(t *testing.T) {
 		Rate:   config.ByteRate(2 << 20),
 		Jitter: config.Percent(10),
 	}
+	cfg.Experiments.Seeding = config.SeedingExperiment{Mode: "claim"}
 	applier := session.NewExperimentApplier(sess)
 	wantKeys := []string{
 		"experiments.upload.mode",
@@ -38,6 +39,7 @@ func TestExperimentApplierHotAppliesRuntimeSettings(t *testing.T) {
 		"experiments.upload.multiplier",
 		"experiments.upload.jitter",
 		"experiments.upload.cap",
+		"experiments.seeding.mode",
 	}
 	if got := applier.Keys(); len(got) != len(wantKeys) {
 		t.Fatalf("Keys() = %v, want %v", got, wantKeys)
@@ -60,6 +62,9 @@ func TestExperimentApplierHotAppliesRuntimeSettings(t *testing.T) {
 	}
 	if status.Seed != 7 {
 		t.Fatalf("seed = %d, want the restart-only 7", status.Seed)
+	}
+	if mode := sess.SeedingExperimentStatus().Settings.Mode; mode != experiments.SeedingModeClaim {
+		t.Fatalf("seeding mode = %q, want claim", mode)
 	}
 }
 

@@ -157,6 +157,33 @@ type Config struct {
 type Experiments struct {
 	// Upload groups the settings of the upload statistics experiment.
 	Upload UploadExperiment `toml:"upload"`
+	// Seeding groups the settings of the seeding claim experiment.
+	Seeding SeedingExperiment `toml:"seeding"`
+}
+
+// SeedingExperiment groups the settings of the seeding claim experiment.
+//
+// The experiment answers one question: does a tracker notice a peer that
+// reports itself as a seeder while the torrent's pieces are not resident? The
+// operator marks the torrents to test, the flag is persisted with the torrent,
+// and the mode decides whether the claim reaches the wire.
+//
+// The experiment is always on in the sense that the flag is always kept and
+// always recorded as ground truth, so there is no configuration switch that
+// turns the experiment off. Like the upload statistics experiment it belongs to
+// a tracker the operator runs: pointing a rewriting mode at a third-party
+// tracker misreports that tracker's statistics, and a site that grants credit
+// for seeding its members do not hold is a site whose rules forbid exactly
+// that.
+type SeedingExperiment struct {
+	// Mode selects what the announce reports for a claimed torrent: baseline
+	// reports the client's real remaining bytes, the control arm that measures
+	// the claim without sending it; claim reports zero, the anomaly under test.
+	// It defaults to baseline, and a torrent that is not claimed is never
+	// rewritten in either mode. The experiment belongs to a tracker the
+	// operator runs: pointing claim mode at a third-party tracker misreports
+	// that tracker's statistics.
+	Mode string `toml:"mode" enum:"baseline,claim" component:"experiment" hotapply:"true"`
 }
 
 // UploadExperiment groups the settings of the upload statistics experiment.
@@ -385,9 +412,12 @@ func Default() Config {
 				BudgetBytes: ByteQuantity(defaultPrefetchBudgetBytes),
 			},
 		},
-		FUSE:        FUSE{AllowOther: false},
-		SMB:         SMB{ListenAddr: defaultSMBListenAddr, STRM: STRMAuto},
-		Experiments: Experiments{Upload: UploadExperiment{Mode: "baseline", Jitter: 20}},
+		FUSE: FUSE{AllowOther: false},
+		SMB:  SMB{ListenAddr: defaultSMBListenAddr, STRM: STRMAuto},
+		Experiments: Experiments{
+			Upload:  UploadExperiment{Mode: "baseline", Jitter: 20},
+			Seeding: SeedingExperiment{Mode: "baseline"},
+		},
 	}
 }
 
@@ -421,6 +451,7 @@ func (c Config) validateSyntax(collector *validationCollector) {
 	collector.add(validateEnum(backendPath, string(c.Backend)))
 	collector.add(validateEnum(smbSTRMPath, string(c.SMB.STRM)))
 	collector.add(validateEnum(experimentsUploadModePath, strings.ToLower(strings.TrimSpace(c.Experiments.Upload.Mode))))
+	collector.add(validateEnum(experimentsSeedingModePath, strings.ToLower(strings.TrimSpace(c.Experiments.Seeding.Mode))))
 	if c.Filesystem.ReadTimeout <= 0 {
 		collector.add(invalid("filesystem.read_timeout", errPositive))
 	}

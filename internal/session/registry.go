@@ -59,6 +59,16 @@ type TorrentView struct {
 	// sidecar and only exempts the torrent from age-based pruning; a direct
 	// delete still removes it.
 	Favorite bool
+	// SeedingClaim marks a torrent the operator claims to be seeding for the
+	// [experiments.seeding] experiment. It is persisted in the sidecar and
+	// reports nothing by itself: the experiment mode decides whether the claim
+	// reaches the tracker.
+	SeedingClaim bool
+	// Activity is the connection state the allocator last assigned to the
+	// torrent: idle, probe, uploading, reading, or metadata. It is live state,
+	// not persisted, and it classifies the torrent's connections rather than its
+	// completion.
+	Activity string
 	Error    string
 }
 
@@ -100,6 +110,10 @@ type registryEntry struct {
 	// Category is empty for an unclassified torrent. The omitempty tag keeps
 	// sidecars written before categories were introduced byte-compatible.
 	Category string `json:"category,omitempty"`
+	// SeedingClaim is the operator's experimental claim that the torrent is
+	// seeding. Only SetSeedingClaim writes it, which is what keeps the runtime
+	// mirror in step with the sidecar.
+	SeedingClaim bool `json:"seeding_claim,omitempty"`
 }
 
 func cloneRegistryEntry(entry *registryEntry) *registryEntry {
@@ -334,6 +348,7 @@ func (s *Session) removeRegistryEntryLocked(hash metainfo.Hash) error {
 		}
 	}
 	delete(s.states, hash)
+	s.forgetSeedingClaimLocked(hash)
 	return nil
 }
 
@@ -419,6 +434,9 @@ func (s *Session) loadRegistry() error {
 			}
 		}
 		s.states[hash] = &entry
+		// The claim outlives the process, so the announce path starts from the
+		// value the sidecar restored rather than from an unclaimed default.
+		s.publishSeedingClaimLocked(hash, entry.SeedingClaim)
 	}
 	return nil
 }
