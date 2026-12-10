@@ -351,7 +351,15 @@ type Proxy struct {
 
 // Cache groups in-memory piece cache settings.
 type Cache struct {
-	// CapacityBytes is the maximum number of bytes retained in memory.
+	// CapacityBytes is the maximum number of bytes retained in memory. The
+	// process derives the rest of its memory plan from this value, so it is the
+	// only knob to size: pieces are admitted up to the cache high-water mark of
+	// 7/8 of it, buffers for pieces still being downloaded get an eighth of it
+	// (between 32MiB and 256MiB), and the Go heap is capped at 1.2 times the
+	// high-water mark plus that staging budget plus a fixed 256MiB. In practice
+	// the process settles between 1.1 and 1.3 times this value (2GiB plans
+	// 2.60GiB, 8GB plans 8.32GiB), so size it against the memory the host can
+	// actually spare.
 	CapacityBytes ByteQuantity `toml:"capacity" component:"cache"`
 }
 

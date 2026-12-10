@@ -26,6 +26,7 @@ import (
 	"github.com/yakumioto/torrentfs-go/internal/configmigrate"
 	"github.com/yakumioto/torrentfs-go/internal/filesystem"
 	"github.com/yakumioto/torrentfs-go/internal/logging"
+	"github.com/yakumioto/torrentfs-go/internal/memorybudget"
 	"github.com/yakumioto/torrentfs-go/internal/session"
 	"github.com/yakumioto/torrentfs-go/internal/smb"
 	"github.com/yakumioto/torrentfs-go/internal/vfs"
@@ -227,6 +228,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	)
 	warnPlaintextPassword(logger, cfg, sources)
 	logEffectiveConfig(logger, cfg, sources)
+	memoryPlan := installMemoryPlan(logger, cfg)
 
 	rootCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -241,7 +243,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	sess, err := session.New(cfg, torrentsDir,
-		append([]session.Option{session.WithLogger(logger)}, experimentOptions...)...)
+		append([]session.Option{
+			session.WithLogger(logger),
+			session.WithStagingLimit(memoryPlan.StagingBytes),
+		}, experimentOptions...)...)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "torrentfs: %v\n", err)
 		if errors.Is(err, config.ErrInvalid) {
@@ -748,4 +753,34 @@ func loadConfig(path string) (config.Config, config.Sources, error) {
 		return cfg, sources, fmt.Errorf("load config %q: %w", path, err)
 	}
 	return cfg, sources, nil
+}
+
+// installMemoryPlan derives the process memory plan from the configured cache
+// capacity, installs the heap limit it names, and returns the plan so the
+// session stages pieces inside the budget the same plan derived.
+//
+// The cache capacity bounds the resident payload, not the process: the runtime
+// keeps a headroom above that payload, and a piece that is downloading is
+// staged outside the cache's capacity accounting. Deriving all three from the
+// one configured number is what keeps an 8 GiB capacity from settling at 14 GiB
+// of resident memory.
+func installMemoryPlan(logger *slog.Logger, cfg config.Config) memorybudget.Plan {
+	plan := memorybudget.Derive(cfg.Cache.CapacityBytes.Int64())
+	plan.Apply()
+	logger.Info("memory plan installed", "plan", plan)
+	available, ok := memorybudget.Available()
+	if !ok {
+		return plan
+	}
+	overrun := plan.Overrun(available)
+	if overrun <= 0 {
+		return plan
+	}
+	logger.Warn("memory plan exceeds the memory available to this process",
+		"plan", plan,
+		"available_bytes", available,
+		"overrun_bytes", overrun,
+		"suggested_capacity_bytes", memorybudget.SuggestCapacity(available),
+	)
+	return plan
 }

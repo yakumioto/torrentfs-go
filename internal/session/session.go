@@ -51,6 +51,9 @@ type sessionOptions struct {
 	// deleteFlushTimeout bounds the synchronous stopped announce a deletion
 	// sends before dropping the torrent. Zero means the default.
 	deleteFlushTimeout time.Duration
+	// stagingLimit bounds the bytes staged for pieces that are downloading.
+	// Zero leaves the staging set unbounded.
+	stagingLimit int64
 }
 
 // defaultDeleteFlushTimeout bounds how long a deletion waits for trackers to
@@ -62,6 +65,16 @@ const defaultDeleteFlushTimeout = 15 * time.Second
 func WithLogger(l *slog.Logger) Option {
 	return func(options *sessionOptions) {
 		options.logger = l
+	}
+}
+
+// WithStagingLimit bounds the memory held by the buffers of pieces that are
+// downloading. The buffer of an in-flight piece is outside the cache's
+// capacity accounting, so without a limit a download that stops being fed
+// keeps its buffer for the rest of the torrent's lifetime.
+func WithStagingLimit(bytes int64) Option {
+	return func(options *sessionOptions) {
+		options.stagingLimit = bytes
 	}
 }
 
@@ -343,7 +356,7 @@ func newWithClientConfig(cfg config.Config, torrentsDir string, customize func(*
 	// they are evicted, and never writes them to disk. Because DefaultStorage is
 	// always set, the client's DataDir fallback is unused.
 	pieceCache := cache.New(cfg.Cache.CapacityBytes.Int64())
-	pieceStore := piecestore.New(pieceCache, logger)
+	pieceStore := piecestore.New(pieceCache, logger, piecestore.WithStagingLimit(options.stagingLimit))
 	cc.DefaultStorage = pieceStore
 	if forwardLogger {
 		cc.Slogger = logger

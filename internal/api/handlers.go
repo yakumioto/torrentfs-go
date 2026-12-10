@@ -95,6 +95,18 @@ type runtimeStatsResponse struct {
 	Cache     runtimeCacheResponse    `json:"cache"`
 	Transfer  runtimeTransferResponse `json:"transfer"`
 	Prefetch  runtimePrefetchResponse `json:"prefetch"`
+	// Staging reports the buffers of pieces that are downloading. They sit
+	// outside the cache's capacity accounting, so this group is where the
+	// memory a download holds before its piece is verified becomes visible.
+	Staging runtimeStagingResponse `json:"staging"`
+}
+
+type runtimeStagingResponse struct {
+	Pieces       int    `json:"pieces"`
+	Bytes        int64  `json:"bytes"`
+	LimitBytes   int64  `json:"limit_bytes"`
+	Dropped      uint64 `json:"dropped"`
+	DroppedBytes int64  `json:"dropped_bytes"`
 }
 
 type runtimeCacheResponse struct {
@@ -212,6 +224,13 @@ func newRuntimeStatsResponse(view session.RuntimeStatsView, version string) runt
 			BufferedBytes: view.PrefetchBufferedBytes,
 			ActivePieces:  view.PrefetchActivePieces,
 			ActiveBytes:   view.PrefetchActiveBytes,
+		},
+		Staging: runtimeStagingResponse{
+			Pieces:       view.StagingPieces,
+			Bytes:        view.StagingBytes,
+			LimitBytes:   view.StagingLimitBytes,
+			Dropped:      view.StagingDropped,
+			DroppedBytes: view.StagingDroppedBytes,
 		},
 	}
 }

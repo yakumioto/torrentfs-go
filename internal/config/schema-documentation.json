@@ -1,6 +1,6 @@
 {
   "backend": "Backend selects the output backend: none, fuse, or smb.",
-  "cache.capacity": "CapacityBytes is the maximum number of bytes retained in memory.",
+  "cache.capacity": "CapacityBytes is the maximum number of bytes retained in memory. The\nprocess derives the rest of its memory plan from this value, so it is the\nonly knob to size: pieces are admitted up to the cache high-water mark of\n7/8 of it, buffers for pieces still being downloaded get an eighth of it\n(between 32MiB and 256MiB), and the Go heap is capped at 1.2 times the\nhigh-water mark plus that staging budget plus a fixed 256MiB. In practice\nthe process settles between 1.1 and 1.3 times this value (2GiB plans\n2.60GiB, 8GB plans 8.32GiB), so size it against the memory the host can\nactually spare.",
   "connections.bootstrap_nodes": "BootstrapNodes overrides the default DHT bootstrap hosts with explicit\nhost:port entries. Entries are resolved per address family and filtered\nto the family of the socket that asks for them. Empty uses the\nclient's built-in bootstrap list.",
   "connections.disable_ipv4": "DisableIPv4 turns off every IPv4 listener, dialer, and DHT server.",
   "connections.disable_ipv6": "DisableIPv6 turns off every IPv6 listener, dialer, and DHT server.\nOnly one family may be disabled: disabling both leaves no transport.",

@@ -31,6 +31,17 @@ type RuntimeStatsView struct {
 	PrefetchBufferedBytes int64
 	PrefetchActivePieces  int
 	PrefetchActiveBytes   int64
+
+	// Staging describes the buffers of pieces that are downloading. A buffer
+	// exists before its piece is verified, so it is outside the cache's
+	// capacity accounting and these gauges are the only place its memory shows
+	// up. StagingBytes stays under StagingLimitBytes once a budget is
+	// installed, and Dropped counts the buffers that budget reclaimed.
+	StagingPieces       int
+	StagingBytes        int64
+	StagingLimitBytes   int64
+	StagingDropped      uint64
+	StagingDroppedBytes int64
 }
 
 // RuntimeStats returns the current session-wide cache and transfer counters.
@@ -48,6 +59,12 @@ func (s *Session) RuntimeStats() RuntimeStatsView {
 	view.PrefetchBufferedBytes = prefetch.bufferedBytes
 	view.PrefetchActivePieces = prefetch.activePieces
 	view.PrefetchActiveBytes = prefetch.activeBytes
+	staging := s.pieceStore.StagingStats()
+	view.StagingPieces = staging.Pieces
+	view.StagingBytes = staging.Bytes
+	view.StagingLimitBytes = staging.LimitBytes
+	view.StagingDropped = staging.Dropped
+	view.StagingDroppedBytes = staging.DroppedBytes
 	return view
 }
 
