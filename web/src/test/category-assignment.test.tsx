@@ -18,12 +18,14 @@ const torrent: Torrent = {
   name: 'Movie1.mp4',
   category: '',
   state: 'ready',
+  activity: 'idle',
   total_bytes: 100,
   downloaded_bytes: 0,
   uploaded_bytes: 0,
   cached_bytes: 0,
   created_at: '2026-09-28T08:00:00Z',
   favorite: false,
+  seeding_claim: false,
 };
 
 function renderDialog(fetchMock: ReturnType<typeof vi.fn>, torrentValue: Torrent = torrent) {

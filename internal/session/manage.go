@@ -474,6 +474,9 @@ func (s *Session) buildView(hash metainfo.Hash, st *Torrent, entry *registryEntr
 // already measured.
 func (s *Session) buildViewWithCached(hash metainfo.Hash, st *Torrent, entry *registryEntry, cachedBytes int64) TorrentView {
 	view := TorrentView{ID: hash.HexString(), InfoHash: hash.HexString(), State: StateAdding}
+	// The claim is read from the mirror the announce path uses, so the view and
+	// the next announce can never disagree about it.
+	view.SeedingClaim = s.ClaimedSeeding(hash.HexString())
 	if entry != nil {
 		view.Name = entry.Name
 		view.Category = entry.Category
@@ -485,6 +488,7 @@ func (s *Session) buildViewWithCached(hash metainfo.Hash, st *Torrent, entry *re
 	if st == nil {
 		return view
 	}
+	view.Activity = connectionState(st.connState.Load()).String()
 	view.Name = firstNonEmpty(view.Name, st.Name())
 	view.TotalBytes = st.Length()
 	stats := st.tor.Stats()

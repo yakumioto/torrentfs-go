@@ -1,19 +1,22 @@
 import { Badge, Button, Group, Skeleton } from '@mantine/core';
 import { IconAdjustments, IconFlask } from '@tabler/icons-react';
 import { Link } from 'react-router-dom';
-import type { useExperiment } from '../../queries/hooks';
+import type { useExperiment, useSeedingExperiment } from '../../queries/hooks';
 import { formatBytes } from '../../utils/format';
 import {
   formatPeerSampleInterval,
   formatSignedBytes,
   experimentModeLabel,
   experimentModeOption,
+  seedingClaimCounts,
+  seedingModeLabel,
 } from '../../utils/experiments';
 import { formatByteQuantity, formatUploadRate } from '../../utils/quantities';
 import { userFacingError } from '../../utils/user-facing-error';
 import styles from './ExperimentSummaryCard.module.css';
 
 type ExperimentQuery = ReturnType<typeof useExperiment>;
+type SeedingExperimentQuery = ReturnType<typeof useSeedingExperiment>;
 
 /**
  * Dashboard summary of the always-on synthetic-upload experiment: the running
@@ -25,8 +28,9 @@ type ExperimentQuery = ReturnType<typeof useExperiment>;
  * its own "修改实验设置" action instead, so a nested interactive element never
  * ends up inside another one.
  */
-export function ExperimentSummaryCard({ query }: { query: ExperimentQuery }) {
+export function ExperimentSummaryCard({ query, seedingQuery }: { query: ExperimentQuery; seedingQuery?: SeedingExperimentQuery }) {
   const view = query.data;
+  const seedingCounts = seedingClaimCounts(seedingQuery?.data);
 
   if (view === undefined && query.isPending) {
     return (
@@ -149,6 +153,11 @@ export function ExperimentSummaryCard({ query }: { query: ExperimentQuery }) {
         </div>
       </dl>
       {modeDescription !== undefined && <p className={styles.note}>{modeDescription}</p>}
+      <p className={styles.note} data-testid="seeding-experiment-summary">
+        做种声明实验：{seedingModeLabel(seedingQuery?.data?.mode)}
+        {' · '}
+        已声明 {seedingCounts === undefined ? '—' : seedingCounts.claimed} / 共 {seedingCounts === undefined ? '—' : seedingCounts.total} 个种子
+      </p>
     </div>
   );
 }

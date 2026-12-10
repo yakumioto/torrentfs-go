@@ -34,10 +34,12 @@ type Backend interface {
 	UploadSubtitle(ctx context.Context, id, videoPath, fileName string, src io.Reader, maxBytes int64) (session.SubtitleUploadResponse, error)
 	DeleteSubtitle(ctx context.Context, id, path string) error
 	SetFavorite(ctx context.Context, id string, favorite bool) (session.TorrentView, error)
+	SetSeedingClaim(ctx context.Context, id string, claimed bool) (session.TorrentView, error)
 	DeleteUnfavoritedOlderThan(ctx context.Context, olderThan time.Duration) (session.PruneResult, error)
 	Operation(id string) (session.Operation, bool)
 	RuntimeStats() session.RuntimeStatsView
 	ExperimentStatus() session.ExperimentStatus
+	SeedingExperimentStatus() session.SeedingExperimentStatus
 }
 
 // CategoryBackend is the optional category management surface. Keeping it
@@ -162,6 +164,7 @@ func New(cfg config.Config, backend Backend, opts ...Option) (*Server, error) {
 	mux.HandleFunc("GET /api/v1/config", s.handleGetConfig)
 	mux.HandleFunc("PUT /api/v1/config", s.handleSaveConfig)
 	mux.HandleFunc("GET /api/v1/experiments/upload", s.handleGetExperiment)
+	mux.HandleFunc("GET /api/v1/experiments/seeding", s.handleGetSeedingExperiment)
 	mux.HandleFunc("GET /api/v1/torrents/{id}/status", s.handleStatus)
 	mux.HandleFunc("PUT /api/v1/torrents/{id}/piece-download", s.handleStartPieceDownload)
 	mux.HandleFunc("GET /api/v1/torrents/{id}/piece-download", s.handleGetPieceDownload)
@@ -174,6 +177,7 @@ func New(cfg config.Config, backend Backend, opts ...Option) (*Server, error) {
 	mux.HandleFunc("GET /api/v1/handoff", s.handleGetHandoffTarget)
 	mux.HandleFunc("POST /api/v1/handoff/test", s.handleTestHandoffTarget)
 	mux.HandleFunc("PUT /api/v1/torrents/{id}/favorite", s.handleSetFavorite)
+	mux.HandleFunc("PUT /api/v1/torrents/{id}/seeding-claim", s.handleSetSeedingClaim)
 	mux.HandleFunc("PUT /api/v1/torrents/{id}/category", s.handleSetTorrentCategory)
 	mux.HandleFunc("POST /api/v1/torrents/prune", s.handlePrune)
 	mux.HandleFunc("GET /api/v1/operations/{id}", s.handleOperation)

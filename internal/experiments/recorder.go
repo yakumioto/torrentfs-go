@@ -14,6 +14,9 @@ const (
 	recordTypeSettings = "settings"
 	recordTypeAnnounce = "announce"
 	recordTypePeers    = "peers"
+	// recordTypeSeedingSettings marks the seeding claim parameters in force for
+	// the announces that follow, the same way a settings record marks a run.
+	recordTypeSeedingSettings = "seeding_settings"
 )
 
 // Recorder appends experiment ground-truth records to a JSON Lines file. It is
@@ -77,15 +80,32 @@ type AnnounceRecord struct {
 	// string are deliberately not logged.
 	InfoHash string `json:"info_hash"`
 	// Tracker is the announce host, without path or query.
-	Tracker          string `json:"tracker"`
-	Event            string `json:"event,omitempty"`
-	Mode             Mode   `json:"mode"`
-	RealUploaded     int64  `json:"real_uploaded"`
-	RealDownloaded   int64  `json:"real_downloaded"`
-	Left             int64  `json:"left"`
-	RealDelta        int64  `json:"real_delta"`
-	ReportedUploaded int64  `json:"reported_uploaded"`
-	ReportedDelta    int64  `json:"reported_delta"`
+	Tracker        string `json:"tracker"`
+	Event          string `json:"event,omitempty"`
+	Mode           Mode   `json:"mode"`
+	RealUploaded   int64  `json:"real_uploaded"`
+	RealDownloaded int64  `json:"real_downloaded"`
+	// Left is the remaining bytes the client computed for this announce.
+	Left int64 `json:"left"`
+	// ReportedLeft is what the announce actually reported for Left. It differs
+	// only when a claimed torrent announced in claim mode.
+	ReportedLeft int64 `json:"reported_left"`
+	// SeedingMode is the seeding claim mode in force for this announce and
+	// SeedingClaimed reports whether the operator claimed this torrent, so a
+	// record can be read without guessing why a Left stayed real.
+	SeedingMode      SeedingMode `json:"seeding_mode"`
+	SeedingClaimed   bool        `json:"seeding_claimed"`
+	RealDelta        int64       `json:"real_delta"`
+	ReportedUploaded int64       `json:"reported_uploaded"`
+	ReportedDelta    int64       `json:"reported_delta"`
+}
+
+// SeedingSettingsRecord starts one stretch of announces that share the same
+// seeding claim mode.
+type SeedingSettingsRecord struct {
+	Type string      `json:"type"`
+	Time time.Time   `json:"time"`
+	Mode SeedingMode `json:"mode"`
 }
 
 // PeerSampleRecord is one periodic snapshot of a torrent's live peer gauges and
@@ -123,6 +143,16 @@ func (r *Recorder) WriteSettings(settings Settings) {
 func (r *Recorder) WriteAnnounce(record AnnounceRecord) {
 	record.Type = recordTypeAnnounce
 	r.writeRecord(record)
+}
+
+// WriteSeedingSettings records the seeding claim mode that applies to the
+// announces that follow, including those of a later mode switch.
+func (r *Recorder) WriteSeedingSettings(settings SeedingRuntimeSettings) {
+	r.writeRecord(SeedingSettingsRecord{
+		Type: recordTypeSeedingSettings,
+		Time: time.Now(),
+		Mode: settings.Mode,
+	})
 }
 
 // WritePeerSample records one peer-activity sample.

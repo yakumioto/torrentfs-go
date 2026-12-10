@@ -60,6 +60,12 @@ type fakeBackend struct {
 	setFavoriteView  session.TorrentView
 	setFavoriteErr   error
 
+	setSeedingClaimID    string
+	setSeedingClaimValue bool
+	setSeedingClaimCalls int
+	setSeedingClaimView  session.TorrentView
+	setSeedingClaimErr   error
+
 	categories         []session.CategoryView
 	createCategoryName string
 	createCategoryView session.CategoryView
@@ -76,6 +82,7 @@ type fakeBackend struct {
 	ops          map[string]session.Operation
 
 	experimentStatus session.ExperimentStatus
+	seedingStatus    session.SeedingExperimentStatus
 
 	pieceDownloadID      string
 	pieceDownloadRanges  []session.PieceRange
@@ -223,6 +230,24 @@ func (f *fakeBackend) ExperimentStatus() session.ExperimentStatus {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.experimentStatus
+}
+
+func (f *fakeBackend) SeedingExperimentStatus() session.SeedingExperimentStatus {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.seedingStatus
+}
+
+func (f *fakeBackend) SetSeedingClaim(_ context.Context, id string, claimed bool) (session.TorrentView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.setSeedingClaimID = id
+	f.setSeedingClaimValue = claimed
+	f.setSeedingClaimCalls++
+	if f.setSeedingClaimErr != nil {
+		return session.TorrentView{}, f.setSeedingClaimErr
+	}
+	return f.setSeedingClaimView, nil
 }
 
 func (f *fakeBackend) StartPieceDownload(_ context.Context, id string, ranges []session.PieceRange, timeout time.Duration) (session.PieceDownloadStatus, error) {

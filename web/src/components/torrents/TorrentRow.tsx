@@ -1,16 +1,21 @@
 import { ActionIcon, Badge, Menu, Tooltip } from '@mantine/core';
-import { IconDots, IconExternalLink, IconFolder, IconSend, IconStar, IconStarFilled, IconTrash } from '@tabler/icons-react';
+import { IconDots, IconExternalLink, IconFolder, IconSeedling, IconSend, IconStar, IconStarFilled, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { ExperimentTorrentStat, Torrent } from '../../types/api';
 import { useAuth } from '../../app/auth-context';
-import { useHandoffTarget, useSetFavorite } from '../../queries/hooks';
+import { useHandoffTarget, useSetFavorite, useSetSeedingClaim } from '../../queries/hooks';
 import { CategoryAssignmentDialog } from '../dialogs/CategoryAssignmentDialog';
 import { DeleteTorrentDialog } from '../dialogs/DeleteTorrentDialog';
 import { HandoffTorrentDialog } from '../dialogs/HandoffTorrentDialog';
 import styles from './TorrentRow.module.css';
 import { formatBytes, formatDate } from '../../utils/format';
-import { formatSignedBytes, experimentOverreportedBytes, experimentPendingRealUploadBytes } from '../../utils/experiments';
+import {
+  formatSignedBytes,
+  experimentOverreportedBytes,
+  experimentPendingRealUploadBytes,
+  SEEDING_CLAIM_HINT,
+} from '../../utils/experiments';
 import { StateBadge } from './StateBadge';
 
 /**
@@ -40,6 +45,7 @@ export function TorrentRow({ torrent, showExperiment = false, experimentStat }: 
   const auth = useAuth();
   const navigate = useNavigate();
   const favorite = useSetFavorite(auth.api);
+  const seedingClaim = useSetSeedingClaim(auth.api);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [categoryOpen, setCategoryOpen] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(false);
@@ -47,6 +53,7 @@ export function TorrentRow({ torrent, showExperiment = false, experimentStat }: 
   const disabled = torrent.state === 'deleting';
   const name = torrent.name || '未命名任务';
   const favoriteLabel = torrent.favorite ? `取消收藏 ${name}` : `收藏 ${name}`;
+  const seedingClaimLabel = torrent.seeding_claim ? '取消做种声明' : '声明做种（实验）';
 
   const openDelete = () => setDeleteOpen(true);
   const handoffDisabledReason = torrent.state !== 'ready'
@@ -55,13 +62,23 @@ export function TorrentRow({ torrent, showExperiment = false, experimentStat }: 
       ? '尚未配置移交目标，请先在配置页填写 Transmission 地址。'
       : '';
   const toggleFavorite = () => favorite.mutate({ id: torrent.id, favorite: !torrent.favorite });
+  const toggleSeedingClaim = () => seedingClaim.mutate({ id: torrent.id, claimed: !torrent.seeding_claim });
 
   return (
     <div className={styles.row} role="listitem">
       <Link className={styles.main} to={`/torrents/${encodeURIComponent(torrent.id)}`} aria-label={`打开任务详情：${name}`}>
         <div className={styles.name}>
           <span className={styles.title}>{name}</span>
-          {torrent.category && <Badge size="xs" variant="light" color="torrent" leftSection={<IconFolder size={11} />}>{torrent.category}</Badge>}
+          {(torrent.category !== '' || torrent.seeding_claim) && (
+            <span className={styles.badges}>
+              {torrent.category && <Badge size="xs" variant="light" color="torrent" leftSection={<IconFolder size={11} />}>{torrent.category}</Badge>}
+              {torrent.seeding_claim && (
+                <Tooltip label={SEEDING_CLAIM_HINT} withArrow>
+                  <Badge size="xs" variant="light" color="orange" title={SEEDING_CLAIM_HINT}>做种声明</Badge>
+                </Tooltip>
+              )}
+            </span>
+          )}
           <span className={styles.hash}>{torrent.info_hash || '信息哈希等待生成'}</span>
         </div>
         <div className={`${styles.size} text-mono`}>
@@ -126,6 +143,13 @@ export function TorrentRow({ torrent, showExperiment = false, experimentStat }: 
             </Menu.Item>
             <Menu.Item leftSection={<IconFolder size={15} />} onClick={() => setCategoryOpen(true)}>
               设置分类
+            </Menu.Item>
+            <Menu.Item
+              leftSection={<IconSeedling size={15} />}
+              onClick={toggleSeedingClaim}
+              disabled={disabled || seedingClaim.isPending}
+            >
+              {seedingClaimLabel}
             </Menu.Item>
             <Menu.Divider />
             {handoffDisabledReason === '' ? (

@@ -1,4 +1,11 @@
-import type { ExperimentMode, ExperimentTorrentStat, ExperimentView } from '../types/api';
+import type {
+  ExperimentMode,
+  ExperimentTorrentStat,
+  ExperimentView,
+  SeedingExperimentMode,
+  SeedingExperimentTorrent,
+  SeedingExperimentView,
+} from '../types/api';
 import { formatBytes, formatDate } from './format';
 
 export interface ExperimentModeOption {
@@ -37,6 +44,66 @@ export function experimentModeOption(mode: ExperimentMode | '' | undefined): Exp
 export function experimentModeLabel(mode: ExperimentMode | '' | undefined): string {
   return experimentModeOption(mode)?.label ?? '—';
 }
+
+export interface SeedingModeOption {
+  value: SeedingExperimentMode;
+  label: string;
+  description: string;
+}
+
+/**
+ * The two arms of the seeding claim experiment. The copy has to keep the claim
+ * apart from actually seeding: claiming is an operator mark, and only the
+ * `claim` arm makes it change what an announce reports.
+ */
+export const SEEDING_MODE_OPTIONS: readonly SeedingModeOption[] = [
+  {
+    value: 'baseline',
+    label: '基线（只记录声明）',
+    description: '声明只被记录下来，上报给 tracker 的仍然是客户端算出的真实剩余字节。',
+  },
+  {
+    value: 'claim',
+    label: '改写上报（left = 0）',
+    description: '被声明的种子在 HTTP(S) tracker announce 里把剩余字节上报为 0，声明因此会表现为已下载完。',
+  },
+];
+
+export function seedingModeOption(mode: SeedingExperimentMode | string | undefined): SeedingModeOption | undefined {
+  return SEEDING_MODE_OPTIONS.find((option) => option.value === mode);
+}
+
+export function seedingModeLabel(mode: SeedingExperimentMode | string | undefined): string {
+  return seedingModeOption(mode)?.label ?? '—';
+}
+
+/** The claimed/total counts of the seeding experiment; absent while the view is unusable. */
+export function seedingClaimCounts(view: SeedingExperimentView | undefined): { claimed: number; total: number } | undefined {
+  if (view === undefined || !Array.isArray(view.torrents)) {
+    return undefined;
+  }
+  return {
+    claimed: view.torrents.filter((torrent) => torrent.claimed).length,
+    total: view.torrents.length,
+  };
+}
+
+export function seedingExperimentTorrent(
+  view: SeedingExperimentView | undefined,
+  infoHash: string,
+): SeedingExperimentTorrent | undefined {
+  if (view === undefined || infoHash === '' || !Array.isArray(view.torrents)) {
+    return undefined;
+  }
+  return view.torrents.find((torrent) => torrent.info_hash === infoHash);
+}
+
+/**
+ * The claim a torrent carries is an operator mark, not a tracker fact: this is
+ * the wording every claim badge and tooltip uses, so the distinction is stated
+ * the same way wherever it appears.
+ */
+export const SEEDING_CLAIM_HINT = '实验标记：仅在 [experiments.seeding] mode = claim 时上报给 tracker';
 
 /**
  * Reported minus real at the last announce. This must compare the two counters

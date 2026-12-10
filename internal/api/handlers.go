@@ -15,18 +15,27 @@ import (
 )
 
 type torrentResponse struct {
-	ID              string    `json:"id"`
-	InfoHash        string    `json:"info_hash"`
-	Name            string    `json:"name"`
-	Category        string    `json:"category"`
-	State           string    `json:"state"`
+	ID       string `json:"id"`
+	InfoHash string `json:"info_hash"`
+	Name     string `json:"name"`
+	Category string `json:"category"`
+	State    string `json:"state"`
+	// Activity is the connection state the session's allocator assigned to the
+	// torrent: idle, probe, uploading, reading, or metadata. It says whether the
+	// torrent is being used right now, which State cannot: State is a lifecycle
+	// stage, not a completion or a usage class.
+	Activity        string    `json:"activity"`
 	TotalBytes      int64     `json:"total_bytes"`
 	DownloadedBytes int64     `json:"downloaded_bytes"`
 	UploadedBytes   int64     `json:"uploaded_bytes"`
 	CachedBytes     int64     `json:"cached_bytes"`
 	CreatedAt       time.Time `json:"created_at"`
 	Favorite        bool      `json:"favorite"`
-	Error           string    `json:"error,omitempty"`
+	// SeedingClaim is the experimental claim that the torrent is seeding. It
+	// reports what the operator marked, not what the tracker was told: the
+	// [experiments.seeding] mode decides that.
+	SeedingClaim bool   `json:"seeding_claim"`
+	Error        string `json:"error,omitempty"`
 }
 
 type categoryResponse struct {
@@ -169,12 +178,14 @@ func newTorrentResponse(view session.TorrentView) torrentResponse {
 		Name:            view.Name,
 		Category:        view.Category,
 		State:           string(view.State),
+		Activity:        view.Activity,
 		TotalBytes:      view.TotalBytes,
 		DownloadedBytes: view.DownloadedBytes,
 		UploadedBytes:   view.UploadedBytes,
 		CachedBytes:     view.CachedBytes,
 		CreatedAt:       view.CreatedAt,
 		Favorite:        view.Favorite,
+		SeedingClaim:    view.SeedingClaim,
 		Error:           view.Error,
 	}
 }
@@ -483,6 +494,34 @@ func (s *Server) handleSetFavorite(w http.ResponseWriter, r *http.Request) {
 	view, err := s.backend.SetFavorite(r.Context(), r.PathValue("id"), *body.Favorite)
 	if err != nil {
 		writeSessionError(w, "set favorite", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, newTorrentResponse(view))
+}
+
+// handleSetSeedingClaim sets or clears the experimental seeding claim on one
+// torrent. The claim persists with the torrent and reaches the tracker only
+// while the seeding claim experiment reports in claim mode.
+func (s *Server) handleSetSeedingClaim(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, s.maxUploadBytes())
+	var body struct {
+		Claimed *bool `json:"claimed"`
+	}
+	if err := decodeJSON(r.Body, &body); err != nil {
+		if isTooLarge(err) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if body.Claimed == nil {
+		writeError(w, http.StatusBadRequest, "claimed is required")
+		return
+	}
+	view, err := s.backend.SetSeedingClaim(r.Context(), r.PathValue("id"), *body.Claimed)
+	if err != nil {
+		writeSessionError(w, "set seeding claim", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, newTorrentResponse(view))

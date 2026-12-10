@@ -21,12 +21,14 @@ function makeTorrent(overrides: Partial<Torrent> = {}): Torrent {
     name: 'Stale detail title',
     category: '',
     state: 'adding',
+    activity: 'idle',
     total_bytes: 100,
     downloaded_bytes: 0,
     uploaded_bytes: 0,
     cached_bytes: 0,
     created_at: '2026-09-17T00:00:00Z',
     favorite: false,
+    seeding_claim: false,
     ...overrides,
   };
 }
@@ -50,6 +52,10 @@ function baselineExperiment() {
     },
     torrents: [],
   };
+}
+
+function seedingExperiment() {
+  return { mode: 'baseline', torrents: [] };
 }
 
 function renderPage(fetchMock: ReturnType<typeof vi.fn>) {
@@ -105,6 +111,9 @@ describe('TorrentDetailPage', () => {
       if (url.endsWith('/experiments/upload')) {
         return Promise.resolve(jsonResponse(baselineExperiment()));
       }
+      if (url.endsWith('/experiments/seeding')) {
+        return Promise.resolve(jsonResponse(seedingExperiment()));
+      }
       return Promise.resolve(jsonResponse(detailTorrent));
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -143,7 +152,7 @@ describe('TorrentDetailPage', () => {
     await queryClient.refetchQueries({ queryKey: queryKeys.torrentStatus('torrent-1') });
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Updated detail title' })).toBeInTheDocument());
     expect(screen.getAllByText('错误')).toHaveLength(2);
-    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
   });
 
   it('keeps Torrent, file, and absolute piece scopes explicit', async () => {
@@ -172,6 +181,9 @@ describe('TorrentDetailPage', () => {
       }
       if (url.endsWith('/experiments/upload')) {
         return Promise.resolve(jsonResponse(baselineExperiment()));
+      }
+      if (url.endsWith('/experiments/seeding')) {
+        return Promise.resolve(jsonResponse(seedingExperiment()));
       }
       return Promise.resolve(jsonResponse(torrent));
     });
@@ -225,6 +237,9 @@ describe('TorrentDetailPage', () => {
       if (url.endsWith('/experiments/upload')) {
         return Promise.resolve(jsonResponse(baselineExperiment()));
       }
+      if (url.endsWith('/experiments/seeding')) {
+        return Promise.resolve(jsonResponse(seedingExperiment()));
+      }
       return Promise.resolve(jsonResponse(url.endsWith('/status') ? status : torrent));
     });
     renderPage(fetchMock);
@@ -254,6 +269,9 @@ describe('TorrentDetailPage', () => {
       const url = String(input);
       if (url.endsWith('/experiments/upload')) {
         return Promise.resolve(jsonResponse(baselineExperiment()));
+      }
+      if (url.endsWith('/experiments/seeding')) {
+        return Promise.resolve(jsonResponse(seedingExperiment()));
       }
       return Promise.resolve(jsonResponse(url.endsWith('/status') ? status : torrent));
     });

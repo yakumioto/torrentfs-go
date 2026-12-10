@@ -14,10 +14,13 @@ import { TorrentExperimentSummary } from '../components/detail/TorrentExperiment
 import { TorrentLiveSummary } from '../components/detail/TorrentLiveSummary';
 import { TorrentOverview } from '../components/detail/TorrentOverview';
 import { TorrentPiecesPanel } from '../components/detail/TorrentPiecesPanel';
+import { TorrentSeedingPanel } from '../components/detail/TorrentSeedingPanel';
 import type { FileStatus, PieceStatus, Subtitle } from '../types/api';
 import {
   useExperiment,
   useHandoffTarget,
+  useSeedingExperiment,
+  useSetSeedingClaim,
   useTorrentDetail,
   useTorrentLiveSummary,
   useTorrentStatus,
@@ -84,6 +87,8 @@ export function TorrentDetailPage() {
   const statusSubtitles = useTorrentStatusSubtitles(auth.api, id, enabled);
   const subtitleTargets = useTorrentSubtitleTargets(auth.api, id, enabled);
   const experiment = useExperiment(auth.api, enabled);
+  const seeding = useSeedingExperiment(auth.api, enabled);
+  const setSeedingClaim = useSetSeedingClaim(auth.api);
   const handoffTarget = useHandoffTarget(auth.api, enabled);
 
   if (detail.isPending) {
@@ -145,6 +150,13 @@ export function TorrentDetailPage() {
       <TorrentLiveSummary summary={liveSummary.data} />
 
       <TorrentExperimentSummary experiment={experiment.data} infoHash={torrent.info_hash} />
+
+      <TorrentSeedingPanel
+        torrent={torrent}
+        seeding={seeding.data}
+        claimChanging={setSeedingClaim.isPending}
+        onClaimChange={(claimed) => setSeedingClaim.mutate({ id: torrent.id, claimed })}
+      />
 
       {pending && (
         <div className={styles.pendingPanel} role="status">

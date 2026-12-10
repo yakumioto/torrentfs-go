@@ -22,12 +22,14 @@ function makeTorrent(overrides: Partial<Torrent> = {}): Torrent {
     name: 'Example torrent',
     category: '',
     state: 'ready',
+    activity: 'idle',
     total_bytes: 100,
     downloaded_bytes: 0,
     uploaded_bytes: 0,
     cached_bytes: 25,
     created_at: '2026-09-17T00:00:00Z',
     favorite: false,
+    seeding_claim: false,
     ...overrides,
   };
 }
@@ -57,6 +59,10 @@ function baselineExperiment() {
     },
     torrents: [],
   };
+}
+
+function seedingExperiment() {
+  return { mode: 'baseline', torrents: [] };
 }
 
 function makeStatus(torrent: Torrent): TorrentStatus {
@@ -124,6 +130,9 @@ describe('Header refresh control', () => {
       if (url.endsWith('/experiments/upload')) {
         return Promise.resolve(jsonResponse(baselineExperiment()));
       }
+      if (url.endsWith('/experiments/seeding')) {
+        return Promise.resolve(jsonResponse(seedingExperiment()));
+      }
       listRequests += 1;
       if (listRequests === 1) {
         return Promise.resolve(jsonResponse([torrent]));
@@ -135,7 +144,7 @@ describe('Header refresh control', () => {
     const navigationError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     renderApp('/', fetchMock);
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
     fetchMock.mockClear();
 
     const refreshButton = screen.getByRole('button', { name: '刷新数据' });
@@ -170,6 +179,9 @@ describe('Header refresh control', () => {
       if (url.endsWith('/experiments/upload')) {
         return Promise.resolve(jsonResponse(baselineExperiment()));
       }
+      if (url.endsWith('/experiments/seeding')) {
+        return Promise.resolve(jsonResponse(seedingExperiment()));
+      }
       if (url.endsWith('/handoff')) {
         return Promise.resolve(jsonResponse({ configured: true, target: 'http://nas:9091' }));
       }
@@ -181,7 +193,7 @@ describe('Header refresh control', () => {
 
     renderApp('/torrents/torrent-1', fetchMock);
     await waitFor(() => expect(screen.getByRole('heading', { name: torrent.name })).toBeInTheDocument());
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5));
     expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith('/api/v1/torrents'))).toBe(false);
     fetchMock.mockClear();
 

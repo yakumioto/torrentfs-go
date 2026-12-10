@@ -45,6 +45,9 @@ type sessionOptions struct {
 	// experimentSettings, when non-nil, overrides the experiment settings the
 	// session starts with. The experiment itself is always on.
 	experimentSettings *experiments.Settings
+	// seedingSettings, when non-nil, overrides the seeding claim experiment
+	// settings the session starts with. The experiment itself is always on.
+	seedingSettings *experiments.SeedingRuntimeSettings
 	// deleteFlushTimeout bounds the synchronous stopped announce a deletion
 	// sends before dropping the torrent. Zero means the default.
 	deleteFlushTimeout time.Duration
@@ -139,6 +142,13 @@ type Session struct {
 	operations map[string]*Operation
 	activeOps  map[metainfo.Hash]string
 	lastOps    map[metainfo.Hash]string
+
+	// seedingClaims mirrors the persisted SeedingClaim of every registered
+	// torrent for the announce path. It holds *atomic.Bool values so an announce
+	// can read a claim without taking mu: the announce runs while the client
+	// holds its own locks, and mu is taken by the management API for the whole
+	// duration of a sidecar write.
+	seedingClaims sync.Map
 
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
@@ -274,6 +284,18 @@ func newWithClientConfig(cfg config.Config, torrentsDir string, customize func(*
 		experimentRecorder.WriteSettings(experimentSettings)
 	}
 	experimentReporter := experiments.NewReporter(experimentSettings, experimentRecorder)
+	// The seeding claim experiment is always on like the upload experiment, and
+	// it starts in the baseline arm when the caller passes no settings. The
+	// claim itself is per torrent and lives in the sidecar; the experiment owns
+	// only the mode that decides whether a claim reaches the tracker.
+	seedingSettings := experiments.DefaultSeedingSettings()
+	if options.seedingSettings != nil {
+		seedingSettings = *options.seedingSettings
+	}
+	experimentReporter.SetSeedingRuntime(seedingSettings)
+	if experimentRecorder != nil {
+		experimentRecorder.WriteSeedingSettings(seedingSettings)
+	}
 	var streamSigner *stream.Signer
 	if cfg.STRM.BaseURL != "" {
 		streamSigner, err = resolveStreamSigner(metadataDir, time.Duration(cfg.HTTP.Stream.LinkTTL))
@@ -420,6 +442,9 @@ func newWithClientConfig(cfg config.Config, torrentsDir string, customize func(*
 		recorder: experimentRecorder,
 	}
 	s.experiment = experimentState
+	// The reporter asks the session about claims, which keeps the announce path
+	// independent of where a claim is stored and lets it answer without a lock.
+	experimentReporter.SetSeedingClaimSource(s)
 	s.startExperimentSampler(experimentState)
 	startup := []struct {
 		stage string
