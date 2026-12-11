@@ -382,7 +382,7 @@ go test -race ./...
 ./scripts/config-docs-check.sh
 ```
 
-CI 会执行上述检查，并额外运行 golangci-lint、配置生成物逐字节校验（`config-docs`）、Docker 配置/SMB 冒烟和真实 FUSE 挂载测试。
+CI 分四个作业跑同一套门禁：`quality`（前端检查、`go build`、`go vet`、`golangci-lint`、配置生成物逐字节校验、流水线契约测试）、`test`（单测与竞态）、`fuse`（真实挂载）、`docker`（配置与 SMB 冒烟）。改动只涉及 Markdown 时不触发。
 
 ## 发布
 
@@ -398,7 +398,7 @@ git push origin v0.1.0
 - 测试通过后分架构构建 `linux/amd64`、`linux/arm64` 镜像并做启动校验（`--version` 必须为该标签、OCI 标签指向该 commit），`--platform` 拉起容器跑配置冒烟，再跑 SMB 端到端冒烟。
 - 全部校验通过才登录 GHCR 并推送多架构镜像 `ghcr.io/yakumioto/torrentfs-go:vX.Y.Z`，最后核对已发布 manifest 同时包含两种架构，并把 manifest digest 写入工作流摘要。
 - 标签只发布镜像，不会自动创建 Release；正文按上一正式版本至该标签的实际变更撰写，镜像 digest 与 tag 一并记录。
-- 已发布的标签不可重复使用、移动或覆盖；Nightly 只推送 `:nightly-<日期>-<短 SHA>-<run>-<attempt>` 与 `:nightly` 滚动标签，不产生版本标签或 Release。
+- 已发布的标签不可重复使用、移动或覆盖；只有 `vX.Y.Z` 标签会构建并推送镜像，pull request 与 `main` 的流水线既不构建镜像，也没有定时构建。
 
 ## 许可证
 

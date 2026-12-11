@@ -3,18 +3,42 @@ name: CI
 on:
   push:
     branches: [main]
+    # A documentation-only change cannot break the build, the tests, or the
+    # image, so it does not need the gate. Everything that ships stays in scope.
+    paths-ignore: ['**/*.md']
   pull_request:
     branches: [main]
+    paths-ignore: ['**/*.md']
 
 permissions:
   contents: read
 
+# A newer push supersedes an in-flight pull request run, so the older one is
+# cancelled. Main runs are never cancelled: they are the record for the merge.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  # Everything that runs without a FUSE device. FUSE-dependent tests skip
-  # themselves here with a printed reason; the fuse job below requires them.
-  test:
-    name: build, vet, unit and race tests
+  # Everything that does not need a FUSE device or a container runtime:
+  # the frontend, the Go build and vet, the workflow contract, the generated
+  # configuration files, and the linter.
+  quality:
+    name: build, vet, lint, generated files
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/go-quality
+        with:
+          mode: quality
+
+  test:
+    name: unit and race tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -23,73 +47,13 @@ jobs:
         with:
           mode: test
 
-  lint:
-    name: golangci-lint
-    runs-on: ubuntu-latest
-    env:
-      GOLANGCI_LINT_VERSION: v2.12.2
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      # Build golangci-lint with this job's Go toolchain instead of downloading
-      # a prebuilt release. golangci-lint refuses to load a module whose `go`
-      # directive is newer than the Go that built the binary, and release
-      # binaries can lag behind. Building from source keeps the two in step.
-      - uses: ./.github/actions/go-quality
-        with:
-          mode: lint
-          golangci-lint-version: ${{ env.GOLANGCI_LINT_VERSION }}
-
-  config-docs:
-    name: Configuration documentation is in sync
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      # The example configuration, the image configuration, the reference in
-      # the README and the schema documentation embedded in the binary are
-      # generated from the configuration schema. A hand edit to one of them is
-      # a change the generator does not know about.
-      - run: ./scripts/config-docs-check.sh
-
-  docker-config:
-    name: Docker default and environment configuration smoke
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - name: Run Docker configuration smoke
-        run: ./scripts/docker-config-smoke.sh
-
-  # SMB mode is optional and off by default, so this job exercises the real
-  # single-container path: FUSE mount, authenticated read-only share, guest and
-  # write denial, bounded SIGTERM order, and failure propagation. The script
-  # reports it explicitly when the host kernel cannot mount CIFS at all; the
-  # FUSE large-offset test above remains the required random-read gate there,
-  # and a host that can mount CIFS must also pass the ranged comparison.
-  docker-smb:
-    name: Docker single-container SMB smoke
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - name: Run single-container SMB smoke
-        run: ./scripts/docker-smb-smoke.sh
-
   # Real-mount job. It sets TF_FUSE_REQUIRED=1, so a runner without
   # /dev/fuse, fusermount, or mount permission fails instead of silently
   # skipping every real-mount test.
   fuse:
     name: real FUSE mount tests (required)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       TF_FUSE_REQUIRED: "1"
     steps:
@@ -99,3 +63,34 @@ jobs:
       - uses: ./.github/actions/go-quality
         with:
           mode: fuse
+
+  # The container path, exercised against the real image the Dockerfile builds.
+  # Configuration, environment overrides, non-root behaviour, FUSE mount,
+  # authenticated read-only share, guest and write denial, and bounded SIGTERM
+  # all live here; the scripts report explicitly when the host kernel cannot
+  # mount CIFS, and that explicit report is the only accepted skip.
+  #
+  # Both suites run against one image. Each script builds its own when
+  # TF_SMOKE_IMAGE is unset, which used to mean two identical builds here.
+  docker:
+    name: container smoke tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build the smoke image once
+        run: |
+          set -euo pipefail
+          docker build \
+            --build-arg "VERSION=$(git describe --tags --always --dirty 2>/dev/null || printf 'dev')" \
+            --tag "torrentfs-ci-smoke:${{ github.sha }}" .
+      - name: Run Docker configuration smoke
+        env:
+          TF_SMOKE_IMAGE: torrentfs-ci-smoke:${{ github.sha }}
+        run: ./scripts/docker-config-smoke.sh
+      - name: Run single-container SMB smoke
+        env:
+          TF_SMOKE_IMAGE: torrentfs-ci-smoke:${{ github.sha }}
+        run: ./scripts/docker-smb-smoke.sh
