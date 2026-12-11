@@ -1,6 +1,114 @@
-# Agent Notes
+# AGENTS.md
 
-Project notes for AI coding agents working in this repository.
+给在本仓库工作的 AI Agent。产品行为、领域术语和架构决策以 README、GLOSSARY 和 ADR 为准；本文件只规定执行纪律、修改边界与交付判据。
+
+## 一、外部 PR 处理
+
+- 先读 PR 正文、关联 Issue、完整 diff 和 CI，再判断是否符合项目方向；不能只看作者描述或 CI 状态。
+- Bug 修复必须复现原问题；保留作者的有效测试，并补充独立的反向或边界用例。无法复现时明确说明，不编造根因。
+- 尊重贡献归属：优先由作者修改自己的 PR；使用他人代码或实质性贡献时保留原作者署名，必要时添加 `Co-authored-by`。
+- 有问题就给出具体文件、问题、影响与修改建议，不擅自改贡献者分支。未经授权不合并、不关闭 PR。
+
+## 二、可以做 / 不可以做
+
+- 可以：阅读代码和 Issue、修改任务范围内的代码与文档、补充测试、运行本地验证。
+- 不可以：擅自扩大需求、覆盖他人未提交的修改、重写共享分支历史、强推、提交凭据或真实私有种子信息。
+- 未经用户授权，不推送、合并、发布、关闭 Issue/PR，或修改 CI 权限、仓库设置和运行中的部署。明确授权的 Skill 操作按其工作流执行，无需逐步重复确认。
+- 不删除失败测试、不降低验收标准、不绕过门禁来换取通过；不把未执行、跳过或环境受限的检查写成通过。
+- 测试使用临时目录、合成种子和受控 peer/tracker；实验仅限自有或明确授权的测试环境，不对第三方 tracker 发送实验数据。
+
+## 三、改动边界
+
+| 范围 | 约束 |
+| --- | --- |
+| `internal/session/`、`cache/`、`piecestore/`、`memorybudget/` | 修改读取、并发、缓存或生命周期必须验证取消、资源释放及并发边界；不得引入无界 goroutine、队列或缓存。 |
+| `internal/vfs/`、`filesystem/`、`smb/`、`stream/` | 共享语义在共享层修复；不得在协议适配层复制业务逻辑。挂载树保持只读，SMB 不引入 FUSE 依赖。 |
+| `internal/config*` | 配置 schema 为唯一来源；不得另建配置定义或持久化入口。修改 schema 后同步生成物与测试。 |
+| `internal/api/`、`web/` | API 与前端契约同步；复用现有组件、交互和错误处理。用户可见行为改变时补交互测试，有条件时提供实际页面截图。 |
+| `third_party/`、`go.mod`、`go.sum` | 修改依赖或 fork 必须说明原因、影响及必要的回归测试；不顺带升级无关依赖。 |
+| `Dockerfile`、部署模板、CI | 保留非 root、最小权限与真实集成测试；不得为解决权限或构建问题默认启用特权容器。 |
+
+不改变既有 ADR 决策，除非任务明确要求重新决策；有冲突先说明。行为变更应同步相关文档，不做无关重构。
+
+## 四、开发与验收
+
+Go 与 Node 版本以 `go.mod` 和 `web/.nvmrc` 为准。干净工作区先构建嵌入的前端资源。
+
+```sh
+# 前端及嵌入资源
+npm ci --prefix web
+npm run typecheck --prefix web
+npm run lint --prefix web
+npm test --prefix web -- --run
+npm run build --prefix web
+
+# Go 质量门禁
+go build ./...
+go vet ./...
+go test ./...
+go test -race ./...
+golangci-lint run ./...
+
+# 配置生成物
+./scripts/config-docs-check.sh
+```
+
+- Bug 修复先复现并增加回归测试；开发过程中先跑相关包，交付前执行与改动相关的门禁。仅文档修改不必运行全套测试。
+- 涉及部署、认证或 SMB 时，按影响执行 `./scripts/docker-config-smoke.sh`、`./scripts/docker-smb-smoke.sh`。
+- 涉及 FUSE 时，真实挂载环境执行 `TF_FUSE_REQUIRED=1 go test -race -run 'TestFuse|TestSessionIncomplete' ./...`；没有 `/dev/fuse` 时标记未验，不以 mock 替代真实挂载验收。
+- CI 的实际命令与必需检查以 `.github/workflows/ci.yml`、`.github/actions/go-quality/action.yml` 为准；本地通过不等于远端 CI 通过。
+
+## 五、API 与 JSON 契约
+
+- 不擅自删除或重命名 API 路径、JSON 字段、状态枚举及稳定错误码，不改变其类型、单位、缺省值或含义；不兼容变更需明确决策及迁移说明。
+- 修改 API 时同步 Go 响应类型、Web 客户端类型与测试；测试断言实际 HTTP 状态、字段值及结构，不仅检查响应非空。
+- 配置的文件值、生效值、来源及重启生效语义不可混淆；保留稀疏 patch、冲突检测、只读原因和凭据脱敏契约。
+- 管理接口、日志、错误响应和测试产物不得泄漏密码、Bearer token、tracker passkey 或 STRM 签名凭据；不为调试放宽认证与路径校验。
+
+## 六、故障排查
+
+| 症状 | 首先验证 |
+| --- | --- |
+| 修改配置后未生效 | `config print --format json --sources`、环境变量覆盖、是否需要重启、实际配置路径。 |
+| 配置页面不可写 | 是否加载配置文件、文件及父目录权限、容器 UID/GID、挂载是否只读。 |
+| 播放卡顿、seek 超时 | 读取路径、peer 可用性、前瞻读取预算、context 取消与缓存状态；不要先盲目调大超时。 |
+| 缓存未满但 OOM | cgroup 限额、内存计划、staging 占用、Go heap/RSS，而非仅看缓存载荷。 |
+| SMB/FUSE 无法读取 | 区分协议适配问题与 Session 读取问题；确认输出后端、认证及真实挂载条件。 |
+| UI 或修复未出现在部署中 | 确认实际运行版本、镜像 digest、嵌入的 Web 资源及正式发布状态。 |
+
+先收集证据，再改代码。环境问题不得通过关闭安全校验、清空持久化数据或重启生产服务来掩盖。
+
+## 七、发布流程
+
+- `main` 是唯一长期维护的分支，正式版本统一从 `main` 发布，不创建 `develop` 或 release 分支。
+- 仓库尚未发布任何正式版本，起始版本为 `v0.1.0`；此后收到发布指令时，根据最近的正式版本及本次变更确定下一个 SemVer 版本：修复递增 patch，向后兼容的新功能递增 minor，不兼容变更递增 major。用户指定版本时以指定版本为准。
+- 发布前确认目标 commit 已进入 `main`、相关文档已同步、必需的 CI 检查全部通过。未提交的本地改动不得进入发布产物。
+- 自动创建并推送 `vX.Y.Z` 格式的 Git tag，随后基于同一 tag 创建 GitHub Release。不得重复使用、移动或覆盖已发布的 tag。
+- Release 标题使用版本号，正文根据上一个正式版本至本次 tag 的实际变更生成，说明新增功能、修复、破坏性变更及必要的升级说明；不编造变更，不复制未经整理的 commit 日志。首个版本 `v0.1.0` 没有上一个正式版本，正文按 `main` 的完整历史归纳。
+- 正式镜像应与版本 tag、Release 和目标 commit 一致，统一发布到 `ghcr.io/yakumioto/torrentfs-go:vX.Y.Z`；验证镜像、digest 及 `linux/amd64`、`linux/arm64` manifest。
+- Nightly 流水线只推送 `ghcr.io/yakumioto/torrentfs-go:nightly` 滚动镜像，不创建 tag 或 Release，不等同于正式发布。
+- 发布指令即授权执行本次打 tag、创建 Release 和对应发布流程，无需逐步确认。发布完成以远端 tag、GitHub Release 及应交付的镜像实际可用为准；任一步失败必须报告，不得宣称发布成功。
+
+## 八、当前基线
+
+最近核验：2026-12-11，`main` = `3766f3e2a807c804f622d8eaae6b91689951c9e6`。
+
+- 远端仓库：`origin` = `git@github.com:yakumioto/torrentfs-go.git`，默认分支 `main`，远端当前只有 `main` 一个分支。
+- 合并方式：`main` 受 Protected ruleset（id `23522207`）保护，必须通过 PR 合并，只允许 squash 与 rebase；直接 push 被拒绝（GH013）。
+- 版本与发布：没有 `vX.Y.Z` 正式版本 tag，起始版本 `v0.1.0`；历史遗留的 `nightly-20260916-6a5bfa0-35141298317` tag 与其 Pre-release 已于 2026-12-11 删除，远端 Releases 目前为空。
+- 镜像：`ghcr.io/yakumioto/torrentfs-go`，Nightly 滚动 tag 为 `nightly`，正式版本镜像随 `v0.1.0` 首次发布。
+- CI：[通过](https://github.com/yakumioto/torrentfs-go/actions/runs/48515163404)。
+- Nightly：[失败](https://github.com/yakumioto/torrentfs-go/actions/runs/48515162137)：`internal/session` 的 `TestPieceDownloadSessionCloseMarksRecordCancelled` 失败，lint、FUSE 与镜像发布 job 因依赖它而跳过；同一 commit 的 CI 通过，判断为偶发且未单独复现。
+- 未独立验证本地全套测试、实际播放器和 NAS 部署。
+
+这只是最近一次观察，不代表后续 commit。接手任务时核对实际 HEAD 与检查结果；状态变化后按需更新。交付时列明改动、已执行检查及结果、未验项和阻塞，不记录未经验证的结论。
+
+## 九、Issue / PR 回复边界
+
+- 只回复当前 Issue/PR 自身的复现、根因、修复、验证、影响版本或需要补充的信息。
+- 区分已实现、已合并、已发布、已部署；不能承诺未确认的版本或时间。
+- 不披露维护者本机环境、其他任务、内部讨论或凭据，不代替维护者做产品决定。
+- 发评论前核对仓库、编号和当前状态；关闭前说明原因及验证证据。不得以关闭 Issue 代替完成验收。
 
 ## Agent skills
 
