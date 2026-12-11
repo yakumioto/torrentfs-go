@@ -56,7 +56,7 @@ golangci-lint run ./...
 - Bug 修复先复现并增加回归测试；开发过程中先跑相关包，交付前执行与改动相关的门禁。仅文档修改不必运行全套测试。
 - 涉及部署、认证或 SMB 时，按影响执行 `./scripts/docker-config-smoke.sh`、`./scripts/docker-smb-smoke.sh`。
 - 涉及 FUSE 时，真实挂载环境执行 `TF_FUSE_REQUIRED=1 go test -race -run 'TestFuse|TestSessionIncomplete' ./...`；没有 `/dev/fuse` 时标记未验，不以 mock 替代真实挂载验收。
-- CI 的实际命令与必需检查以 `.github/workflows/ci.yml`、`.github/actions/go-quality/action.yml` 为准。CI 分四个作业：`quality`（前端检查、`go build`、`go vet`、`golangci-lint`、配置生成物校验、流水线契约测试）、`test`（单测与竞态）、`fuse`（真实挂载）、`docker`（配置与 SMB 冒烟），与上面的本地门禁一一对应。本地通过不等于远端 CI 通过。
+- CI 的实际命令与必需检查以 `.github/workflows/ci.yml`、`.github/actions/go-quality/action.yml` 为准。CI 是四个门禁作业加一个检测作业：`changes`（判断本次改动是否只有 Markdown，结果门控其他四个）、`quality`（前端检查、`go build`、`go vet`、`golangci-lint`、配置生成物校验、流水线契约测试）、`test`（单测与竞态）、`fuse`（真实挂载）、`docker`（配置与 SMB 冒烟），四个门禁与上面的本地门禁一一对应。本地通过不等于远端 CI 通过。
 
 ## 五、API 与 JSON 契约
 
@@ -107,7 +107,8 @@ Release 正文用中英双语、同一套小节结构，格式取自 `deepseek-a
 最近核验：2026-12-11。本文件不记录自身所在 commit 的 SHA：那个哈希会被本文件自己的提交立刻作废。接手任务时用 `git rev-parse origin/main` 核对实际 HEAD，再比对下面各项。
 
 - 远端仓库：`origin` = `git@github.com:yakumioto/torrentfs-go.git`，默认分支 `main`，远端只有 `main` 一个分支（合并后自动删除 head 分支）。
-- 合并方式：`main` 受 Protected ruleset（id `23522207`）保护，必须通过 PR 合并，只允许 squash 与 rebase，要求线性历史；直接 push 被拒绝（GH013）。该 ruleset 不要求审批数，也没有配置必需状态检查——等 CI 变绿是纪律，不是门禁，别把「能合」当成「该合」。
+- 合并方式：`main` 受 Protected ruleset（id `23522207`）保护，必须通过 PR 合并，只允许 squash 与 rebase，要求线性历史；直接 push 被拒绝（GH013）。该 ruleset 不要求审批数，但**自 2026-12-11 起配置了四项必需状态检查并启用 strict**：`build, vet, lint, generated files`、`unit and race tests`、`real FUSE mount tests (required)`、`container smoke tests`。这四项就是 `ci.yml` 四个作业的 `name:`，改作业名等于静默解除门禁，必须同一次改动里更新 ruleset。
+- 纯文档改动：`ci.yml` 的触发器不带路径过滤，改由 `changes` 作业判断是否只有 Markdown，四个门禁用 job 级 `if:` 自行跳过（被 `if:` 跳过的作业报 Success，所以必需检查不会卡住）。因此纯文档 PR 会看到四个检查「Skipped 但 Success」。不要把过滤挪回 workflow 级：被路径过滤跳过的 workflow 不产生检查记录，必需检查会永远停在 Pending，文档 PR 就再也合不进去。
 - 版本与发布：首个正式版本 `v0.1.0` 已于 2026-12-11 发布（tag 指向 `4a06d7c`，Release 为 latest 且非 pre-release）；历史遗留的 `nightly-20260916-6a5bfa0-35141298317` tag 与其 Pre-release 已于同日删除。
 - 镜像：`ghcr.io/yakumioto/torrentfs-go`，正式 tag 为 `v0.1.0`（manifest digest `sha256:2712220ba27b14f909bc33e63e2b9fa32e2a91a23c9856bc3ece108d5b38e14a`）。2026-12-11 起只有发布标签构建镜像，Nightly 流水线与 `:nightly` 滚动标签已移除；同日把这个包里的历史 nightly 版本全部删除，现在只剩 `v0.1.0` 的索引与它的两个平台清单。
 - STRM 视图的删除竞态：`TestFuseStrmRecoversAfterURLRaceDeletesAndReaddsSameHash` 曾长期偶发 `retain old torrent directory: ... no such file or directory`。根因是用例在签名回调里同步删除，删除抢在子项 lookup 之前完成，目录真的不存在（`deleting` 的 torrent 立刻不可签名），属用例构造问题；生产语义（删除后子项报 ENOENT）是正确的。2026-12-11 改为句柄持有之后显式触发删除，并断言「陈旧零尺寸快照不得被当成成功返回的空文件」。再遇到该用例失败，先看是不是又把删除放回了签名回调。

@@ -34,7 +34,7 @@
 
 - **只有 `v*.*.*` 标签构建镜像**。PR 与 `main` 的流水线不构建、不推送镜像；`nightly.yml`、`:nightly` 滚动标签，以及无人引用的 `scripts/nightly-build.sh` 一并删除。镜像的唯一来源是 `.github/workflows/release.yml`。
 - **前端检查只跑一次**。`test` 与 `fuse` 只需要 `web/dist` 供嵌入，因此这两个作业只 `npm ci && npm run build`；typecheck、lint、vitest 留在 `quality`。
-- **纯文档改动不触发门禁**：`paths-ignore: ['**/*.md']`。
+- **纯文档改动不跑四个门禁，但 workflow 照常触发**：`changes` 作业先判断本次改动是否只有 Markdown，四个门禁作业据此用 job 级 `if:` 自行跳过。workflow 上一律不用 `paths-ignore`（理由见「影响」第一条）。
 - **`docker` 作业只构建一次镜像**：两个冒烟脚本在未设 `TF_SMOKE_IMAGE` 时各自 `docker build`，此前因此白跑两次同样的构建（约 210 秒）。现在作业先建一次并以 `TF_SMOKE_IMAGE` 传给两个脚本。
 - **同一分支的新 push 取消旧 run**：`concurrency.group: ci-${{ github.ref }}`，`cancel-in-progress` 只对 pull request 为真——`main` 的 run 不取消，它是合并结果的记录。
 - **流水线形状由测试守着**：`.github/tests/test_pipeline_contract.py` 断言只有 release workflow 能推送镜像、任何工作流都不得有 `schedule` 触发、`ci.yml` 的作业数不超过 4；同时守住镜像发布契约（单次多架构推送、只推版本 tag、每个构建都注入 `VERSION`、校验构建 `load` 而不 `push`、只接受 `v*.*.*`）。
@@ -51,8 +51,9 @@
 ## 影响
 
 - 一次 pull request 的作业从 6 个降到 4 个；`main` 上少一条 25–35 分钟的重复流水线，也不再产生滚动镜像。
-- 检查名称从六个变成四个。仓库的 Protected ruleset（id `23522207`）没有配置必需状态检查，因此改名不影响合并；若将来要配必需检查，按这四个名字配。
-- **`paths-ignore` 与必需检查互斥**：被 workflow 级路径过滤跳过的 workflow 不会产生任何检查，GitHub 会把对应的必需检查一直挂在 Pending 上，纯文档 PR 将永远无法合并（job 级 `if:` 跳过的作业反而报 Success）。当前没有必需检查，所以无影响；一旦要配，必须先把过滤改成 job 级 `if:` 或用一个始终运行的门禁作业兜住。
+- 检查名称从六个变成四个，2026-12-11 起这四个名字（`build, vet, lint, generated files`、`unit and race tests`、`real FUSE mount tests (required)`、`container smoke tests`）在 Protected ruleset（id `23522207`）上被配置为必需状态检查，开启 `strict_required_status_checks_policy`：PR 必须与 `main` 同步且四项全绿才能合并。改名会静默解除对应门禁，`test_the_gates_report_their_own_names` 守住了这层。
+- **路径过滤必须留在 job 级，不能回到 workflow 级**：被 workflow 级 `paths-ignore` 跳过的 workflow 不产生任何检查记录，GitHub 会让对应的必需检查一直停在 Pending 并阻止合并；而 job 级 `if:` 跳过的作业报 Success。所以「纯文档不跑门禁」由 `changes` 检测作业 + 四个门禁的 `if:` 实现，`test_ci_runs_on_every_pull_request` 断言 workflow 触发器上不得出现 `paths`/`paths-ignore`。
+- 门禁的依据是「改动里有没有非 `.md` 文件」，所以文档 PR 上四个必需检查是 Success 但没有真正执行——这是有意的：纯文档不可能改动构建、测试或镜像。反过来，检测作业自身失败时四个门禁会照常运行（`!cancelled()`），不会靠「检测不到」蒙一个绿灯。
 - 原 `:nightly` 标签不再更新。2026-12-11 当天把 `ghcr.io/yakumioto/torrentfs-go` 里除 `v0.1.0` 以外的历史版本全部删除（含索引与平台清单共 147 个版本），包内只剩 `v0.1.0`；删除后复核 `docker manifest inspect` 仍返回含 `linux/amd64` 与 `linux/arm64` 的 index，digest 未变。
 - 前端断言只在 `quality` 里出现：`test`/`fuse` 失败即为 Go 侧问题，归因更直接，但单个作业的失败信息面变窄了。
 - 删除定时构建后，基础镜像与依赖不会自动刷新；要刷新就发一个新版本（打 tag 走 `release.yml`），或先补上依赖机器人。

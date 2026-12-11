@@ -11,11 +11,11 @@
 
 先记住这八条，再决定要不要读完全文。
 
-1. **四个作业，按「需要的运行时能力」切**：`quality`（Go+Node 的静态检查）、`test`（Go 单测与竞态）、`fuse`（真实挂载）、`docker`（容器冒烟）。彼此无 `needs`，并行跑。
+1. **四个门禁作业 + 一个检测作业**：`quality`（Go+Node 的静态检查）、`test`（Go 单测与竞态）、`fuse`（真实挂载）、`docker`（容器冒烟）按「需要的运行时能力」切，四者只依赖 `changes` 检测作业，彼此并行；`changes` 判断本次改动是否只有 Markdown。
 2. **每个作业都必须先建 `web/dist`**：Go 包用 `//go:embed` 嵌入前端产物（`web/embed.go:9`），任何要编译 Go 的作业都绕不开 `npm ci && npm run build`。这就是「作业数不能无限拆」的物理原因，也是每个作业约 50s 前端固定成本的来源。
 3. **`release.yml` 是唯一构建并推送镜像的地方**，由 `vX.Y.Z` 标签触发。PR 与 `main` 的流水线不构建、不推送镜像。
 4. **nightly 已删除**：`nightly.yml`、`:nightly` 滚动标签、`scripts/nightly-build.sh` 一并移除；同一天把 GHCR 包里的历史 nightly 版本全部删除，现在只有 `v0.1.0`。
-5. **`paths-ignore` 与「将来启用必需检查」互斥**：被 path filter 跳过的 workflow 会让必需检查停在 Pending；要启用必需检查，必须改成 job 级 `if:`（详见第三节问题 7）。成对决定，不能只改一半。
+5. **必需检查已启用，且路径过滤只能在 job 级**：ruleset `23522207` 把四个作业名配成必需检查并开了 strict。被 workflow 级 `paths-ignore` 跳过的 workflow 不产生检查记录，必需检查会永远 Pending；job 级 `if:` 跳过的作业则报 Success。所以纯文档 PR 由 `changes` + `if:` 跳过四个门禁（详见第三节问题 7），`test_ci_runs_on_every_pull_request` 守住这条。
 6. **冒烟脚本用 `TF_SMOKE_IMAGE` 复用同一次镜像构建**：`docker` 作业先 `docker build` 一次打上 `torrentfs-ci-smoke:<sha>`，两个脚本都通过这个环境变量指向它；不设时脚本才会各自构建（本地单跑脚本就是这种情况）。
 7. **action 固定到 commit SHA，不要随手升级**：`actions/checkout@11d5960a…`(#v4)、`actions/setup-node@49933ea5…`(#v4)、`actions/setup-go@40f1582b…`(#v5) 都是完整 SHA + 版本注释。升级一个 action 会改变门禁行为与供应链来源，应当是一个单独的决定，并核对它的 changelog；混在功能 PR 里升级等于让评审同时面对业务改动与门禁实现改动。
 8. **去掉非竞态的 `go test ./...` 是另一个决定**，不是笔误也不是遗漏：它改变的是 `AGENTS.md` 第四节声明的门禁集合（第五节未决 2 与「不建议做」表有完整理由）。
@@ -149,10 +149,11 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ['**/*.md']        # 见 §5 问题 7：一旦启用 required checks，这行要换成 job 级 if
   pull_request:
     branches: [main]
-    paths-ignore: ['**/*.md']
+
+# 不要在触发器上写 paths-ignore：被路径过滤跳过的 workflow 不产生检查记录，
+# 而四个作业名是必需检查，纯文档 PR 会永久 Pending。跳过放在 job 级 if: 上。
 
 permissions:
   contents: read                      # 常规门禁不需要任何写权限
@@ -345,15 +346,15 @@ jobs:
 
 ### 问题 7：required checks 收敛后的影响
 
-**结论**：现在可以随便改名，因为仓库根本没有配 required status checks；但**如果将来要配，必须先把 `paths-ignore` 拿掉**，否则纯文档 PR 会永远 Pending。
+**结论**：2026-12-11 起四个作业名是必需检查（strict 模式），所以**改名等于静默解除门禁**，`test_the_gates_report_their_own_names` 拦住这一类。同时那次改动把 `paths-ignore` 从触发器上拿掉、换成 job 级 `if:`——这两件事必须成对做，只做后者会让纯文档 PR 永久 Pending。
 
 **事实**
 
-- 本仓库 ruleset `23522207`（条件 `ref_name.include: ["~DEFAULT_BRANCH"]`，enforcement active）的规则是 deletion / non_fast_forward / pull_request(0 approvals, thread resolution, squash+rebase) / required_linear_history / required_status_checks——**`required_status_checks` 是空数组**，`strict_required_status_checks_policy: false`。所以「等 CI 变绿」目前是纪律，不是门禁（与 `AGENTS.md` 八节一致）。
-- 要配就配这四个**新的 job `name:`**（不是 job id）：`build, vet, lint, generated files`、`unit and race tests`、`real FUSE mount tests (required)`、`container smoke tests`。
+- 本仓库 ruleset `23522207`（条件 `ref_name.include: ["~DEFAULT_BRANCH"]`，enforcement active）的规则是 deletion / non_fast_forward / pull_request(0 approvals, thread resolution, squash+rebase) / required_linear_history / required_status_checks。**2026-12-11 之后 `required_status_checks` 是下面四项，`strict_required_status_checks_policy: true`**（PR 必须与 `main` 同步且四项全绿才能合并）。
+- 配的是这四个 **job `name:`**（不是 job id）：`build, vet, lint, generated files`、`unit and race tests`、`real FUSE mount tests (required)`、`container smoke tests`。
 - 「旧检查名残留导致 PR 永远 pending」的坑是真实的，而且有两条不同的成因：
   1. ruleset 里写着一个已经不存在的检查名 → 那个 check 永远不会出现，PR 停在 "Expected"。
-  2. **workflow 被 `paths-ignore` / 分支过滤跳过** → 官方原文：「Associated checks stay in a "Pending" state and block merging」。这就是为什么 `ci.yml` 现在的 `paths-ignore: ['**/*.md']` 与「将来启用 required checks」互斥。
+  2. **workflow 被 `paths-ignore` / 分支过滤跳过** → 官方原文：「Associated checks stay in a "Pending" state and block merging」。这就是为什么要配必需检查就必须把过滤下沉到 job 级。
 - 排查文档还给两条容易忘的约束：required check 必须是最近 7 天内在最新 commit SHA 上的成功状态（长期不动的分支/PR 会突然要求重跑）；`workflow_dispatch` 触发的 run 所报的检查**不满足** required checks。
 
 **改 ruleset 的正确姿势**（写操作，未经授权不要执行；`gh api` 需要 `admin:repo` 权限）：
@@ -368,7 +369,11 @@ gh api -X PUT repos/yakumioto/torrentfs-go/rulesets/23522207 --input ruleset.jso
 
 规则本身的含义见 [Available rules for rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)。
 
-**如果哪天要启用 required checks，必须同时做的一件事**：把 `paths-ignore` 换成 job 级跳过（例如一个永远运行的 `changes` 作业 + 其余作业 `if:`），因为「被 `if` 跳过的 job 报 Success」而「被 path filter 跳过的 workflow 报 Pending」。顺序反了就会把文档 PR 永久锁死。
+**已落地的做法**（2026-12-11）：`changes` 作业永远运行，用 `git fetch --depth=1 origin <base>` + `git diff --name-only FETCH_HEAD HEAD | grep -qv '\.md$'` 判断有没有非 Markdown 改动，结果经 `outputs.code` 传给四个门禁；四个门禁的条件是 `!cancelled() && needs.changes.outputs.code != 'false'`。
+
+- 用 `!= 'false'` 而不是 `== 'true'`：检测作业万一失败时输出为空，条件仍然为真，四个门禁照常跑，不会靠「检测不到」白拿一个绿灯；`!cancelled()` 让作业在检测失败（而不是 workflow 被取消）时继续。
+- 纯文档 PR 上四个门禁是 **Success（Skipped）**，不是 Pending——这是「被 `if` 跳过的 job 报 Success」的直接应用，也是必需检查能通过的原因。
+- 已知代价：纯文档 PR 也会启动一次 workflow，`changes` 作业约 10–20 秒（checkout + 一次浅 fetch）。这是为「必需检查不会永久 Pending」付的必要成本。
 
 ---
 
@@ -381,7 +386,7 @@ gh api -X PUT repos/yakumioto/torrentfs-go/rulesets/23522207 --input ruleset.jso
 | 删掉 `go test -race ./...`（或只保留 `-race`） | 省 113s / 198s | 竞态是本仓库的主要故障类别（`AGENTS.md` 八节记录了两族终态竞态，都只有 `-race` 抓得到）。两遍都保留：非竞态那遍给快速失败信号，`-race` 那遍给内存模型保证 |
 | 把 `fuse` 并进没有 `/dev/fuse` 保证的作业，或加 `continue-on-error` | 少一个作业 / 少 2 分钟 | 环境类测试一旦「跳过即通过」，就是把「未验」写成「通过」；`AGENTS.md` 四节明令没有 `/dev/fuse` 时标记未验，不以 mock 替代真实挂载验收 |
 | 把 docker 冒烟改成 mock、或只 `docker build` 不启动 | 省 3–4 分钟 | 非 root 运行、配置写回与热应用、SMB 认证/写拒绝、SIGTERM 边界这些真实行为只有跑起来才验得到 |
-| 用 `paths-ignore` 按「只改了 Go 就跳过前端」细粒度裁剪 | 省几十秒 | Go 包 `//go:embed` 了 `web/dist`，前端产物与 Go 编译是同一个输入；而且 workflow 级 path filter 与 required checks 互斥（见问题 7） |
+| 用 `paths-ignore` 按「只改了 Go 就跳过前端」细粒度裁剪 | 省几十秒 | Go 包 `//go:embed` 了 `web/dist`，前端产物与 Go 编译是同一个输入；而且 workflow 级 path filter 与 required checks 互斥（见问题 7）。要省就往下沉到 job 级 `if:`，别动触发器 |
 | 为了少装一遍工具链把 `golangci-lint` 换成预编译二进制 | 省 60–90s | 复合 action 里已有注释说明理由：release 二进制可能落后于 `go.mod` 的 `go 1.27.0` 指令，用旧 type-checker 会误报/漏报。官方也建议「installing a specific version」，但没有说可以忽略 Go 版本匹配——[golangci-lint CI installation](https://golangci-lint.run/docs/welcome/install/ci/) |
 | 让 `config-docs-check` 只在改 `internal/config` 时才跑 | 省 17s | 生成物是「schema 单一来源」契约的落地证据，跳步会在别的 PR 里漏掉漂移 |
 | 把 `quality` 与 `test` 合成一个作业「显得步骤少」 | 作业数 4→3 | 关键路径会从约 6 分钟变成约 8–9 分钟（lint 与单测串行），纯粹为了好看 |
@@ -393,7 +398,7 @@ gh api -X PUT repos/yakumioto/torrentfs-go/rulesets/23522207 --input ruleset.jso
 
 ## 五、未决问题（需要人拍板）
 
-1. **是否真的启用 required status checks**。现状是空数组、靠纪律。一旦启用，`ci.yml` 的 `paths-ignore: ['**/*.md']` 必须同时改成 job 级跳过，否则纯文档 PR 永远 Pending（问题 7）。这是一个「要么都改、要么都不改」的成对决定。
+1. ~~**是否真的启用 required status checks**~~：已由用户拍板启用（2026-12-11，strict 模式，四个作业名），`paths-ignore` 同时下沉成 job 级 `if:`（问题 7 记录了这个成对改动）。遗留的小决定：`changes` 检测作业本身要不要也配成必需检查——现在没有配，因为它失败时四个门禁会照常运行（`!cancelled()`），不加门禁也不会漏验。
 2. **是否删掉非竞态的 `go test ./...`**（−113s）。两者跑同一组用例，`-race` 更严格；但它改变的是 `AGENTS.md` 四节声明的门禁集合，属于独立决定，本次没动。
 3. **是否引入 Dependabot / Renovate** 来补偿 nightly 删除。收益是基础镜像与依赖不再靠人肉发现；代价是每周若干 PR 与相应 CI 分钟，且 `docker` 生态的更新会打进镜像 digest。
 4. **`fuse` 作业是否在 PR 上常跑，还是按路径（`internal/vfs/`、`filesystem/`、`smb/`、`stream/`、`internal/session/`）条件触发**。常跑 = 每次 PR 约 141s、但覆盖最全；按路径 = 省钱，但漏判一次就等于「没验」。当前选择常跑。
