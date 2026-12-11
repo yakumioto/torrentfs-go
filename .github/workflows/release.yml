@@ -224,7 +224,11 @@ jobs:
           docker run --rm --platform "$PLATFORM" "$IMAGE" -h >/dev/null
           test "$(docker run --rm --platform "$PLATFORM" "$IMAGE" --version)" = "torrentfs $EXPECTED_TAG"
 
+      # Reuse the validated amd64 image so the smoke proves the exact image that
+      # the next step promotes, instead of a rebuild that could diverge.
       - name: Run the reduced-privilege native SMB end-to-end smoke
+        env:
+          TF_SMOKE_IMAGE: ${{ steps.metadata.outputs.amd64_tag }}
         run: ./scripts/docker-smb-smoke.sh
 
       - name: Log in to GHCR after validation
