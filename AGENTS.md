@@ -81,13 +81,26 @@ golangci-lint run ./...
 ## 七、发布流程
 
 - `main` 是唯一长期维护的分支，正式版本统一从 `main` 发布，不创建 `develop` 或 release 分支。
-- 仓库尚未发布任何正式版本，起始版本为 `v0.1.0`；此后收到发布指令时，根据最近的正式版本及本次变更确定下一个 SemVer 版本：修复递增 patch，向后兼容的新功能递增 minor，不兼容变更递增 major。用户指定版本时以指定版本为准。
+- 起始版本 `v0.1.0` 已于 2026-12-11 发布；此后收到发布指令时，根据最近的正式版本及本次变更确定下一个 SemVer 版本：修复递增 patch，向后兼容的新功能递增 minor，不兼容变更递增 major。用户指定版本时以指定版本为准。
 - 发布前确认目标 commit 已进入 `main`、相关文档已同步、必需的 CI 检查全部通过。未提交的本地改动不得进入发布产物。
 - 自动创建并推送 `vX.Y.Z` 格式的 Git tag，随后基于同一 tag 创建 GitHub Release。不得重复使用、移动或覆盖已发布的 tag。
 - Release 标题使用版本号，正文根据上一个正式版本至本次 tag 的实际变更生成，说明新增功能、修复、破坏性变更及必要的升级说明；不编造变更，不复制未经整理的 commit 日志。首个版本 `v0.1.0` 没有上一个正式版本，正文按 `main` 的完整历史归纳。
-- 正式镜像应与版本 tag、Release 和目标 commit 一致，统一发布到 `ghcr.io/yakumioto/torrentfs-go:vX.Y.Z`；验证镜像、digest 及 `linux/amd64`、`linux/arm64` manifest。
+- 正式镜像由 `.github/workflows/release.yml` 在标签推送时自动构建：先跑与 CI 相同的门禁，再分架构启动校验（`--version` 必须等于标签、OCI label 指向该 commit）并跑配置与 SMB 冒烟，全部通过后才登录 GHCR 推送 `ghcr.io/yakumioto/torrentfs-go:vX.Y.Z`，最后复核 manifest 含 `linux/amd64` 与 `linux/arm64`。不要用本地 `docker build` 推同一 tag 覆盖它。
+- 发布后回填 Release 正文里的 manifest digest，并核对远端 tag、Release 与该 digest 指向同一 commit。
 - Nightly 流水线只推送 `ghcr.io/yakumioto/torrentfs-go:nightly` 滚动镜像，不创建 tag 或 Release，不等同于正式发布。
 - 发布指令即授权执行本次打 tag、创建 Release 和对应发布流程，无需逐步确认。发布完成以远端 tag、GitHub Release 及应交付的镜像实际可用为准；任一步失败必须报告，不得宣称发布成功。
+
+### 发布说明格式
+
+Release 正文用中英双语、同一套小节结构，格式取自 `deepseek-ai/deepseek-harness` 的 release note：
+
+1. 首行固定两个语言锚点：`[中文](#cn-vX.Y.Z) | [English](#en-vX.Y.Z)`。
+2. 可选「交付物」小节，只列镜像 tag、manifest digest、源码 tag 与 commit、关键文档链接。
+3. 中文段以 `<h3 id="cn-vX.Y.Z">新增功能</h3>` 开头，其后按需排 `### 体验优化`、`### 问题修复`、`### 其他变更`；没有内容的小节整节省略。
+4. 英文段以 `<h3 id="en-vX.Y.Z">New Features</h3>` 开头，对应 `### Improvements`、`### Bug Fixes`、`### Chores`，与中文段条目一一对应。
+5. 每条一句话、动词开头，写用户可感知的行为、边界与影响；不贴 commit 标题，不按时间罗列。
+6. 有具体外部贡献者时在条目末尾标 `@user`（英文段 `by @user`）；单人维护的仓库在小节首行统一说明，不逐条重复。
+7. 结尾固定一行 `Full Changelog: <compare 链接>`；首个版本没有上一 tag 时用 `https://github.com/yakumioto/torrentfs-go/commits/vX.Y.Z`。
 
 ## 八、当前基线
 
@@ -95,10 +108,11 @@ golangci-lint run ./...
 
 - 远端仓库：`origin` = `git@github.com:yakumioto/torrentfs-go.git`，默认分支 `main`，远端只有 `main` 一个分支（合并后自动删除 head 分支）。
 - 合并方式：`main` 受 Protected ruleset（id `23522207`）保护，必须通过 PR 合并，只允许 squash 与 rebase，要求线性历史；直接 push 被拒绝（GH013）。该 ruleset 不要求审批数，也没有配置必需状态检查——等 CI 变绿是纪律，不是门禁，别把「能合」当成「该合」。
-- 版本与发布：没有 `vX.Y.Z` 正式版本 tag，起始版本 `v0.1.0`；历史遗留的 `nightly-20260916-6a5bfa0-35141298317` tag 与其 Pre-release 已于 2026-12-11 删除，远端 Releases 为空。
-- 镜像：`ghcr.io/yakumioto/torrentfs-go`，Nightly 滚动 tag 为 `nightly`，正式版本镜像随 `v0.1.0` 首次发布。
+- 版本与发布：首个正式版本 `v0.1.0` 已于 2026-12-11 发布（tag 指向 `4a06d7c`，Release 为 latest 且非 pre-release）；历史遗留的 `nightly-20260916-6a5bfa0-35141298317` tag 与其 Pre-release 已于同日删除。
+- 镜像：`ghcr.io/yakumioto/torrentfs-go`，正式 tag 为 `v0.1.0`（manifest digest `sha256:2712220ba27b14f909bc33e63e2b9fa32e2a91a23c9856bc3ece108d5b38e14a`），Nightly 滚动 tag 为 `nightly`。
+- STRM 视图的删除竞态：`TestFuseStrmRecoversAfterURLRaceDeletesAndReaddsSameHash` 曾长期偶发 `retain old torrent directory: ... no such file or directory`。根因是用例在签名回调里同步删除，删除抢在子项 lookup 之前完成，目录真的不存在（`deleting` 的 torrent 立刻不可签名），属用例构造问题；生产语义（删除后子项报 ENOENT）是正确的。2026-12-11 改为句柄持有之后显式触发删除，并断言「陈旧零尺寸快照不得被当成成功返回的空文件」。再遇到该用例失败，先看是不是又把删除放回了签名回调。
 - 分片下载的终态竞态：2026-12-11 前后，`internal/session` 的分片下载测试在 CI 与 Nightly 上持续偶发失败，表现为「session 关闭被记成 `completed`」「终态已可见但终态日志还没写」「过期后仍按读取状态计算连接宽限」。根因同一类：终态发布早于后台 goroutine 收敛。修复方式是让完成断言同时看 `taskCtx.Err()`、把日志与读活动的时间戳放在终态发布的可观测序列里、并让测试等待后台收敛再推进假时钟，回归用例见 `TestPieceDownloadSessionCloseMarksRecordCancelled`、`TestPieceDownloadLogsStartAndFinish`、`TestPieceDownloadExpiresWhenTimeoutElapsesWithNoPeer`。再遇到同族失败，先查终态与后台 goroutine 的收敛顺序，不要直接判偶发并重跑。
-- 未独立验证本地全套测试、实际播放器和 NAS 部署。
+- 未独立验证：本地全套 `go test ./...`/`go test -race ./...`（只在 CI 上与本次改动相关包上跑过）、真实播放器长时播放、NAS 部署。
 
 这只是最近一次观察，不代表后续 commit。接手任务时核对实际 HEAD 与检查结果；状态变化后按需更新。交付时列明改动、已执行检查及结果、未验项和阻塞，不记录未经验证的结论。
 
