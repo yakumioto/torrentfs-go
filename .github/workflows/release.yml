@@ -28,7 +28,7 @@ jobs:
           test "${GITHUB_REPOSITORY}" = "yakumioto/torrentfs-go"
           : "${TAG:?TAG is required}"
           : "${COMMIT:?COMMIT is required}"
-          # Only a plain SemVer tag is releasable: nightly stamps and scratch tags
+          # Only a plain SemVer tag is releasable: date stamps and scratch tags
           # must never overwrite a published version image.
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             printf 'Tag %s is not a vX.Y.Z release tag\n' "$TAG" >&2
@@ -58,8 +58,8 @@ jobs:
         with:
           mode: test
 
-  lint:
-    name: golangci-lint
+  quality:
+    name: build, vet, lint, generated files
     needs: guard
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -73,7 +73,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/go-quality
         with:
-          mode: lint
+          mode: quality
 
   fuse:
     name: real FUSE mount tests (required)
@@ -96,8 +96,8 @@ jobs:
 
   image:
     name: Build, validate, and publish version image
-    needs: [guard, test, lint, fuse]
-    if: ${{ needs.guard.result == 'success' && needs.test.result == 'success' && needs.lint.result == 'success' && needs.fuse.result == 'success' }}
+    needs: [guard, quality, test, fuse]
+    if: ${{ needs.guard.result == 'success' && needs.quality.result == 'success' && needs.test.result == 'success' && needs.fuse.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -184,8 +184,8 @@ jobs:
           docker run --rm --platform "$PLATFORM" "$IMAGE" -h >/dev/null
           test "$(docker run --rm --platform "$PLATFORM" "$IMAGE" --version)" = "torrentfs $EXPECTED_TAG"
 
-          # The same non-root, zero-capability configuration gate as nightly, so a
-          # release cannot ship with a container contract the rolling image rejects.
+          # The non-root, zero-capability configuration gate: a release cannot
+          # ship a container contract the deployment would reject.
           TF_SMOKE_IMAGE="$IMAGE" ./scripts/docker-config-smoke.sh
 
       - name: Build Linux arm64 validation image

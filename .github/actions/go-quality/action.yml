@@ -1,13 +1,13 @@
 name: Go quality checks
-description: Run the repository's shared Go build, test, lint, or FUSE checks
+description: Run the repository's shared quality, test, or FUSE checks
 
 inputs:
   mode:
-    description: "Quality check mode: test, lint, or fuse"
+    description: "Quality check mode: quality, test, or fuse"
     required: false
-    default: test
+    default: quality
   golangci-lint-version:
-    description: golangci-lint version to build and run in lint mode
+    description: golangci-lint version to build and run in quality mode
     required: false
     default: v2.12.2
 
@@ -21,13 +21,14 @@ runs:
       run: |
         set -euo pipefail
         case "$MODE" in
-          test|lint|fuse) ;;
+          quality|test|fuse) ;;
           *)
             printf 'Unsupported quality mode: %s\n' "$MODE" >&2
             exit 1
-            ;;
         esac
 
+    # The Go packages embed web/dist, so every mode needs the frontend built.
+    # Only the quality mode runs its checks; test and fuse need the assets.
     - name: Set up Node
       uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
       with:
@@ -36,6 +37,7 @@ runs:
         cache-dependency-path: web/package-lock.json
 
     - name: Frontend checks and embedded assets
+      if: ${{ inputs.mode == 'quality' }}
       shell: bash
       run: |
         set -euo pipefail
@@ -46,14 +48,23 @@ runs:
         npm run build --prefix web
         rm -rf -- web/node_modules
 
+    - name: Build embedded assets
+      if: ${{ inputs.mode != 'quality' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        npm ci --prefix web
+        npm run build --prefix web
+        rm -rf -- web/node_modules
+
     - name: Set up Go
       uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
       with:
         go-version-file: go.mod
         cache: true
 
-    - name: Check image publishing contract
-      if: ${{ inputs.mode == 'test' }}
+    - name: Check the pipeline and release contracts
+      if: ${{ inputs.mode == 'quality' }}
       shell: bash
       run: |
         set -euo pipefail
@@ -62,14 +73,23 @@ runs:
         "$RUNNER_TEMP/workflow-tests/bin/python" -B -m unittest discover -s .github/tests -p 'test_*.py' -v
 
     - name: Build
-      if: ${{ inputs.mode == 'test' }}
+      if: ${{ inputs.mode == 'quality' }}
       shell: bash
       run: go build ./...
 
     - name: Vet
-      if: ${{ inputs.mode == 'test' }}
+      if: ${{ inputs.mode == 'quality' }}
       shell: bash
       run: go vet ./...
+
+    # The example configuration, the image configuration, the reference in the
+    # README and the schema documentation embedded in the binary are generated
+    # from the configuration schema, so a hand edit is a change the generator
+    # does not know about.
+    - name: Generated configuration files
+      if: ${{ inputs.mode == 'quality' }}
+      shell: bash
+      run: ./scripts/config-docs-check.sh
 
     - name: Unit and integration tests
       if: ${{ inputs.mode == 'test' }}
@@ -82,14 +102,14 @@ runs:
       run: go test -race ./...
 
     - name: Install golangci-lint
-      if: ${{ inputs.mode == 'lint' }}
+      if: ${{ inputs.mode == 'quality' }}
       shell: bash
       env:
         GOLANGCI_LINT_VERSION: ${{ inputs.golangci-lint-version }}
       run: go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}"
 
     - name: Lint
-      if: ${{ inputs.mode == 'lint' }}
+      if: ${{ inputs.mode == 'quality' }}
       shell: bash
       run: "$(go env GOPATH)/bin/golangci-lint run ./..."
 

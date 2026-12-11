@@ -56,7 +56,7 @@ golangci-lint run ./...
 - Bug 修复先复现并增加回归测试；开发过程中先跑相关包，交付前执行与改动相关的门禁。仅文档修改不必运行全套测试。
 - 涉及部署、认证或 SMB 时，按影响执行 `./scripts/docker-config-smoke.sh`、`./scripts/docker-smb-smoke.sh`。
 - 涉及 FUSE 时，真实挂载环境执行 `TF_FUSE_REQUIRED=1 go test -race -run 'TestFuse|TestSessionIncomplete' ./...`；没有 `/dev/fuse` 时标记未验，不以 mock 替代真实挂载验收。
-- CI 的实际命令与必需检查以 `.github/workflows/ci.yml`、`.github/actions/go-quality/action.yml` 为准；本地通过不等于远端 CI 通过。
+- CI 的实际命令与必需检查以 `.github/workflows/ci.yml`、`.github/actions/go-quality/action.yml` 为准。CI 分四个作业：`quality`（前端检查、`go build`、`go vet`、`golangci-lint`、配置生成物校验、流水线契约测试）、`test`（单测与竞态）、`fuse`（真实挂载）、`docker`（配置与 SMB 冒烟），与上面的本地门禁一一对应。本地通过不等于远端 CI 通过。
 
 ## 五、API 与 JSON 契约
 
@@ -87,7 +87,7 @@ golangci-lint run ./...
 - Release 标题使用版本号，正文根据上一个正式版本至本次 tag 的实际变更生成，说明新增功能、修复、破坏性变更及必要的升级说明；不编造变更，不复制未经整理的 commit 日志。首个版本 `v0.1.0` 没有上一个正式版本，正文按 `main` 的完整历史归纳。
 - 正式镜像由 `.github/workflows/release.yml` 在标签推送时自动构建：先跑与 CI 相同的门禁，再分架构启动校验（`--version` 必须等于标签、OCI label 指向该 commit）并跑配置与 SMB 冒烟，全部通过后才登录 GHCR 推送 `ghcr.io/yakumioto/torrentfs-go:vX.Y.Z`，最后复核 manifest 含 `linux/amd64` 与 `linux/arm64`。不要用本地 `docker build` 推同一 tag 覆盖它。
 - 发布后回填 Release 正文里的 manifest digest，并核对远端 tag、Release 与该 digest 指向同一 commit。
-- Nightly 流水线只推送 `ghcr.io/yakumioto/torrentfs-go:nightly` 滚动镜像，不创建 tag 或 Release，不等同于正式发布。
+- 只有 `vX.Y.Z` 标签构建并推送镜像；pull request 与 `main` 的流水线不构建镜像，也没有定时构建。不要为了"定期刷新基础镜像"重新引入滚动标签或定时构建，刷新走下一次发布。
 - 发布指令即授权执行本次打 tag、创建 Release 和对应发布流程，无需逐步确认。发布完成以远端 tag、GitHub Release 及应交付的镜像实际可用为准；任一步失败必须报告，不得宣称发布成功。
 
 ### 发布说明格式
@@ -109,7 +109,7 @@ Release 正文用中英双语、同一套小节结构，格式取自 `deepseek-a
 - 远端仓库：`origin` = `git@github.com:yakumioto/torrentfs-go.git`，默认分支 `main`，远端只有 `main` 一个分支（合并后自动删除 head 分支）。
 - 合并方式：`main` 受 Protected ruleset（id `23522207`）保护，必须通过 PR 合并，只允许 squash 与 rebase，要求线性历史；直接 push 被拒绝（GH013）。该 ruleset 不要求审批数，也没有配置必需状态检查——等 CI 变绿是纪律，不是门禁，别把「能合」当成「该合」。
 - 版本与发布：首个正式版本 `v0.1.0` 已于 2026-12-11 发布（tag 指向 `4a06d7c`，Release 为 latest 且非 pre-release）；历史遗留的 `nightly-20260916-6a5bfa0-35141298317` tag 与其 Pre-release 已于同日删除。
-- 镜像：`ghcr.io/yakumioto/torrentfs-go`，正式 tag 为 `v0.1.0`（manifest digest `sha256:2712220ba27b14f909bc33e63e2b9fa32e2a91a23c9856bc3ece108d5b38e14a`），Nightly 滚动 tag 为 `nightly`。
+- 镜像：`ghcr.io/yakumioto/torrentfs-go`，正式 tag 为 `v0.1.0`（manifest digest `sha256:2712220ba27b14f909bc33e63e2b9fa32e2a91a23c9856bc3ece108d5b38e14a`）。2026-12-11 起只有发布标签构建镜像，Nightly 流水线与 `:nightly` 滚动标签已移除，GHCR 上残留的 `nightly` 标签不再更新。
 - STRM 视图的删除竞态：`TestFuseStrmRecoversAfterURLRaceDeletesAndReaddsSameHash` 曾长期偶发 `retain old torrent directory: ... no such file or directory`。根因是用例在签名回调里同步删除，删除抢在子项 lookup 之前完成，目录真的不存在（`deleting` 的 torrent 立刻不可签名），属用例构造问题；生产语义（删除后子项报 ENOENT）是正确的。2026-12-11 改为句柄持有之后显式触发删除，并断言「陈旧零尺寸快照不得被当成成功返回的空文件」。再遇到该用例失败，先看是不是又把删除放回了签名回调。
 - 分片下载的终态竞态：2026-12-11 前后，`internal/session` 的分片下载测试在 CI 与 Nightly 上持续偶发失败，表现为「session 关闭被记成 `completed`」「终态已可见但终态日志还没写」「过期后仍按读取状态计算连接宽限」。根因同一类：终态发布早于后台 goroutine 收敛。修复方式是让完成断言同时看 `taskCtx.Err()`、把日志与读活动的时间戳放在终态发布的可观测序列里、并让测试等待后台收敛再推进假时钟，回归用例见 `TestPieceDownloadSessionCloseMarksRecordCancelled`、`TestPieceDownloadLogsStartAndFinish`、`TestPieceDownloadExpiresWhenTimeoutElapsesWithNoPeer`。再遇到同族失败，先查终态与后台 goroutine 的收敛顺序，不要直接判偶发并重跑。
 - 未独立验证：本地全套 `go test ./...`/`go test -race ./...`（只在 CI 上与本次改动相关包上跑过）、真实播放器长时播放、NAS 部署。
