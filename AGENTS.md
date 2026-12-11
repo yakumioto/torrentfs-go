@@ -90,6 +90,18 @@ golangci-lint run ./...
 - Nightly 流水线只推送 `ghcr.io/yakumioto/torrentfs-go:nightly` 滚动镜像，不创建 tag 或 Release，不等同于正式发布。
 - 发布指令即授权执行本次打 tag、创建 Release 和对应发布流程，无需逐步确认。发布完成以远端 tag、GitHub Release 及应交付的镜像实际可用为准；任一步失败必须报告，不得宣称发布成功。
 
+### 发布说明格式
+
+Release 正文用中英双语、同一套小节结构，格式取自 `deepseek-ai/deepseek-harness` 的 release note：
+
+1. 首行固定两个语言锚点：`[中文](#cn-vX.Y.Z) | [English](#en-vX.Y.Z)`。
+2. 可选「交付物」小节，只列镜像 tag、manifest digest、源码 tag 与 commit、关键文档链接。
+3. 中文段以 `<h3 id="cn-vX.Y.Z">新增功能</h3>` 开头，其后按需排 `### 体验优化`、`### 问题修复`、`### 其他变更`；没有内容的小节整节省略。
+4. 英文段以 `<h3 id="en-vX.Y.Z">New Features</h3>` 开头，对应 `### Improvements`、`### Bug Fixes`、`### Chores`，与中文段条目一一对应。
+5. 每条一句话、动词开头，写用户可感知的行为、边界与影响；不贴 commit 标题，不按时间罗列。
+6. 有具体外部贡献者时在条目末尾标 `@user`（英文段 `by @user`）；单人维护的仓库在小节首行统一说明，不逐条重复。
+7. 结尾固定一行 `Full Changelog: <compare 链接>`；首个版本没有上一 tag 时用 `https://github.com/yakumioto/torrentfs-go/commits/vX.Y.Z`。
+
 ## 八、当前基线
 
 最近核验：2026-12-11。本文件不记录自身所在 commit 的 SHA：那个哈希会被本文件自己的提交立刻作废。接手任务时用 `git rev-parse origin/main` 核对实际 HEAD，再比对下面各项。
