@@ -294,8 +294,13 @@ func (s *Session) StartPieceDownload(ctx context.Context, id string, ranges []Pi
 		defer s.bgWg.Done()
 		defer taskCancel()
 		defer func() {
-			st.pieceDownloadActive.Add(-1)
+			// Record the read activity before releasing the slot. Releasing it
+			// is the last thing this loop does, so anything that watches the
+			// slot go idle (a test advancing the connection clock, say) must
+			// see the timestamp this loop left behind rather than a stale one
+			// it overwrites a moment later.
 			st.noteReadActivity()
+			st.pieceDownloadActive.Add(-1)
 		}()
 		// Pieces are fetched concurrently, bounded by the session-wide
 		// budget: dispatch blocks on acquire before starting the next
@@ -348,7 +353,15 @@ func (s *Session) StartPieceDownload(ctx context.Context, id string, ranges []Pi
 		// or session teardown that cut the dispatch short already claimed its
 		// own terminal state, or (for teardown) leaves the record to
 		// stopPieceDownload on the way out.
-		if completed && task.finish(PieceDownloadCompleted, "") {
+		//
+		// Teardown cancels the background context before it walks the
+		// torrents, so a loop whose reads all failed just because the session
+		// is closing can still reach this point with completed still true:
+		// the loop only breaks between dispatches, and every piece it had
+		// already dispatched returns a context error rather than a break.
+		// taskCtx being done says a cancel, expiry or teardown owns the
+		// terminal state, so completion must not be claimed here.
+		if completed && taskCtx.Err() == nil && task.finish(PieceDownloadCompleted, "") {
 			s.logPieceDownloadEnd("piece download completed", torrentKey, "", task)
 		}
 	}()

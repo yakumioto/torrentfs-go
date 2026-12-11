@@ -168,8 +168,8 @@ func TestPieceDownloadFailsOnFetchError(t *testing.T) {
 	if got := source.calls.Load(); got < 1 || got > 2 {
 		t.Fatalf("fetch attempts = %d, want between 1 and 2 (the download must stop instead of retrying or continuing)", got)
 	}
-	if !strings.Contains(logs.String(), "piece download failed") {
-		t.Fatalf("log output = %q, want it to record the failure", logs.String())
+	if err := waitForLog(ctx, logs, "piece download failed"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -309,6 +309,27 @@ func waitForStatus(ctx context.Context, sess *Session, id string, want PieceDown
 	}
 }
 
+// waitForLog waits for a captured log line containing substr. A terminal
+// piece download state becomes visible through PieceDownloadStatus before the
+// goroutine that claimed it writes the matching log line, so a test that polls
+// for the state and then reads the buffer once would race that write.
+func waitForLog(ctx context.Context, logs *syncLogBuffer, substr string) error {
+	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if output := logs.String(); strings.Contains(output, substr) {
+			return nil
+		}
+		select {
+		case <-waitCtx.Done():
+			return fmt.Errorf("logs = %q, want %q recorded", logs.String(), substr)
+		case <-ticker.C:
+		}
+	}
+}
+
 // TestPieceDownloadExpiryReturnsBudgetSlots covers the expiry path's budget
 // accounting: a download that expires must hand back every slot it held, so a
 // later download on the same torrent is not stuck waiting for them.
@@ -434,9 +455,14 @@ func TestPieceDownloadLogsStartAndFinish(t *testing.T) {
 	if !strings.Contains(output, "piece download started") {
 		t.Fatalf("logs = %q, want the start recorded", output)
 	}
-	if !strings.Contains(output, "piece download completed") {
-		t.Fatalf("logs = %q, want the completion recorded", output)
+	// The terminal line is written by the goroutine that claimed the terminal
+	// state, just after that state became visible through
+	// PieceDownloadStatus, so it has to be awaited rather than read straight
+	// after the status poll returned.
+	if err := waitForLog(ctx, logs, "piece download completed"); err != nil {
+		t.Fatal(err)
 	}
+	output = logs.String()
 	if !strings.Contains(output, hash.HexString()) {
 		t.Fatalf("logs = %q, want the seed hash", output)
 	}
@@ -456,9 +482,8 @@ func TestPieceDownloadLogsStartAndFinish(t *testing.T) {
 	if err := sess.CancelPieceDownload(hash.HexString()); err != nil {
 		t.Fatalf("CancelPieceDownload: %v", err)
 	}
-	output = logs.String()
-	if !strings.Contains(output, "piece download cancelled") {
-		t.Fatalf("logs = %q, want the cancel recorded", output)
+	if err := waitForLog(ctx, logs, "piece download cancelled"); err != nil {
+		t.Fatal(err)
 	}
 }
 
