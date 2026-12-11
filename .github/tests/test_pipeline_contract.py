@@ -7,6 +7,13 @@ Two things are load-bearing here and both are easy to undo by accident:
 * the pull request gate stays small, because every extra job pays the checkout,
   toolchain, and frontend build again.
 
+One more thing is load-bearing, in a way that is invisible in a normal pull
+request: the four gate jobs are required status checks. A check only reports on
+a commit when its workflow runs, so the path filter that used to skip a
+documentation-only change has moved from the workflow trigger into a job
+condition. Restoring `paths-ignore` would leave documentation pull requests
+pending forever.
+
 The checks read the workflow files as text, so they need no network and no
 container runtime.
 """
@@ -68,10 +75,67 @@ class PipelineShapeTest(unittest.TestCase):
 
     def test_the_pull_request_gate_stays_small(self):
         jobs = load("ci.yml")["jobs"]
+        gates = {name: job for name, job in jobs.items() if name != "changes"}
         self.assertLessEqual(
-            len(jobs),
+            len(gates),
             4,
             "the gate is four jobs at most: every job repeats checkout, toolchains and the frontend build",
+        )
+
+
+class RequiredCheckTest(unittest.TestCase):
+    """The four gate names are configured as required checks on `main`."""
+
+    def setUp(self):
+        self.workflow = load("ci.yml")
+        self.jobs = self.workflow["jobs"]
+        self.gates = {name: job for name, job in self.jobs.items() if name != "changes"}
+
+    def test_ci_runs_on_every_pull_request(self):
+        triggers_here = triggers(self.workflow)
+        for event in ("push", "pull_request"):
+            self.assertIn(event, triggers_here)
+            self.assertNotIn(
+                "paths-ignore",
+                triggers_here[event],
+                "a filtered-out workflow produces no check run, and a required check that never runs stays pending",
+            )
+            self.assertNotIn(
+                "paths",
+                triggers_here[event],
+                "a filtered-out workflow produces no check run, and a required check that never runs stays pending",
+            )
+
+    def test_a_documentation_only_change_skips_the_gates_by_condition(self):
+        changes = self.jobs["changes"]
+        self.assertIn("code", changes["outputs"], "the detector must export its verdict")
+        for name, job in self.gates.items():
+            self.assertEqual(
+                job.get("needs"),
+                "changes",
+                f"{name} must depend on the detector so its condition can read the verdict",
+            )
+            self.assertIn(
+                "needs.changes.outputs.code",
+                job.get("if", ""),
+                f"{name} must skip itself when the change is documentation only",
+            )
+            self.assertIn(
+                "!cancelled()",
+                job.get("if", ""),
+                f"{name} must still run when the detector itself fails, not silently report success",
+            )
+
+    def test_the_gates_report_their_own_names(self):
+        self.assertEqual(
+            {
+                "build, vet, lint, generated files",
+                "unit and race tests",
+                "real FUSE mount tests (required)",
+                "container smoke tests",
+            },
+            {job["name"] for job in self.gates.values()},
+            "these four names are the required checks on main; renaming one silently unblocks merges",
         )
 
 

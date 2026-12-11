@@ -3,12 +3,15 @@ name: CI
 on:
   push:
     branches: [main]
-    # A documentation-only change cannot break the build, the tests, or the
-    # image, so it does not need the gate. Everything that ships stays in scope.
-    paths-ignore: ['**/*.md']
   pull_request:
     branches: [main]
-    paths-ignore: ['**/*.md']
+
+# No `paths-ignore` here, deliberately. A required status check only reports on
+# a commit when its workflow actually runs, and a path filter that skips the
+# workflow leaves the check pending forever, which blocks a documentation-only
+# pull request instead of letting it through. The four gates are still skipped
+# for a documentation-only change, but by a job condition: a job skipped by
+# `if:` reports success, so it satisfies a required check while doing no work.
 
 permissions:
   contents: read
@@ -20,11 +23,53 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The only job that always runs. It answers one question: did this change
+  # touch anything that is not Markdown? Its answer gates the four jobs below.
+  changes:
+    name: detect code changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Compare against the base commit
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "pull_request" ]; then
+            base="$BASE_SHA"
+          else
+            base="$BEFORE_SHA"
+          fi
+          # A first push or a force push has no comparable base, so assume code.
+          if [ -z "${base//0/}" ] || ! git fetch --no-tags --depth=1 origin "$base" 2>/dev/null; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only FETCH_HEAD HEAD | grep -qv '\.md$'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
   # Everything that does not need a FUSE device or a container runtime:
   # the frontend, the Go build and vet, the workflow contract, the generated
   # configuration files, and the linter.
+  #
+  # `!cancelled()` rather than the bare output test: a detector that fails
+  # would otherwise leave these four reporting success without verifying
+  # anything. With it, a broken detector runs the gates instead of hiding them.
   quality:
     name: build, vet, lint, generated files
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -37,6 +82,8 @@ jobs:
 
   test:
     name: unit and race tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -52,6 +99,8 @@ jobs:
   # skipping every real-mount test.
   fuse:
     name: real FUSE mount tests (required)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -74,6 +123,8 @@ jobs:
   # TF_SMOKE_IMAGE is unset, which used to mean two identical builds here.
   docker:
     name: container smoke tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
