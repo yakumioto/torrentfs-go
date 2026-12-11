@@ -125,6 +125,10 @@ Release 正文用中英双语、同一套小节结构，格式取自 `deepseek-a
 
 ## Agent skills
 
+### CI/CD
+
+流水线的作业切分、实测耗时、缓存与必需检查的坑见 `docs/agents/ci-cd.md`。
+
 ### Issue tracker
 
 Issues and specs live as GitHub issues in `yakumioto/torrentfs-go`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
