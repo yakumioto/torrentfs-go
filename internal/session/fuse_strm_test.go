@@ -14,7 +14,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -409,25 +409,20 @@ func TestFuseStrmVisitedDirectoriesRefreshSubtitles(t *testing.T) {
 	testFuseVisitedDirectoriesRefreshSubtitles(t, true)
 }
 
-type fuseSTRMDeleteResult struct {
-	operation *session.Operation
-	err       error
-}
-
-type fuseSTRMDeleteOnURL struct {
+// fuseSTRMUnavailableURL projects a failing stream URL while unavailable is
+// set, which is how a listing observes a payload it cannot sign yet: the
+// directory snapshot keeps that file with size zero, and a live stat or open
+// has to re-sign and report the failure instead of serving an empty file.
+type fuseSTRMUnavailableURL struct {
 	*session.Session
-	ctx     context.Context
-	once    sync.Once
-	deleted chan fuseSTRMDeleteResult
+	unavailable atomic.Bool
 }
 
-func (b *fuseSTRMDeleteOnURL) StreamURL(hash metainfo.Hash, path string) (string, error) {
-	b.once.Do(func() {
-		// The view snapshot already contains the payload. Mark it deleting before
-		// signing, but do not wait for the background cleanup inside the listing.
-		op, err := b.Session.DeleteTorrent(b.ctx, hash.HexString())
-		b.deleted <- fuseSTRMDeleteResult{operation: op, err: err}
-	})
+func (b *fuseSTRMUnavailableURL) StreamURL(hash metainfo.Hash, path string) (string, error) {
+	if b.unavailable.Load() {
+		// The same failure a torrent that is no longer ready reports.
+		return "", filesystem.ErrNotFound
+	}
 	return b.Session.StreamURL(hash, path)
 }
 
@@ -459,7 +454,10 @@ func TestFuseStrmRecoversAfterURLRaceDeletesAndReaddsSameHash(t *testing.T) {
 			if _, err := sess.AddTorrentAndPersist(ctx, session.Source{MetainfoPath: torrentPath}); err != nil {
 				t.Fatalf("AddTorrentAndPersist: %v", err)
 			}
-			backend := &fuseSTRMDeleteOnURL{Session: sess, ctx: ctx, deleted: make(chan fuseSTRMDeleteResult, 1)}
+			backend := &fuseSTRMUnavailableURL{Session: sess}
+			// An unready payload is exactly what the deleting torrent produced
+			// below: the listing must keep the entry with a zero size.
+			backend.unavailable.Store(true)
 			mountpoint := filepath.Join(work, "strm")
 			if err := os.Mkdir(mountpoint, 0o755); err != nil {
 				t.Fatalf("make mountpoint: %v", err)
@@ -487,19 +485,24 @@ func TestFuseStrmRecoversAfterURLRaceDeletesAndReaddsSameHash(t *testing.T) {
 				projected = filepath.Join(root, "Movie.strm")
 				// Do not resolve a child through the deleting root: keeping this
 				// directory inode alive is the stale-snapshot part of the regression.
+				if info, err := os.Stat(projected); err == nil {
+					t.Fatalf("unavailable multi-file Lookup published size %d, want an error", info.Size())
+				} else if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.EIO) {
+					t.Fatalf("unavailable multi-file Stat error = %v, want ENOENT or EIO", err)
+				}
 			}
-			var deletion fuseSTRMDeleteResult
-			select {
-			case deletion = <-backend.deleted:
-			case <-ctx.Done():
-				t.Fatal("listing never reached the StreamURL deletion hook")
+			// Delete only once the old snapshot is retained. Triggering it from
+			// inside StreamURL made the whole case a race: the delete could win
+			// against the child lookup that hands out the retained directory, so
+			// the snapshot this test exists to check sometimes never existed.
+			operation, err := sess.DeleteTorrent(ctx, hash.HexString())
+			if err != nil || operation == nil {
+				t.Fatalf("delete retained torrent: %v", err)
 			}
-			if deletion.err != nil || deletion.operation == nil {
-				t.Fatalf("delete during URL generation: %v", deletion.err)
-			}
-			if final := waitOperation(t, sess, deletion.operation.ID); final.State != session.StateDeleted {
+			if final := waitOperation(t, sess, operation.ID); final.State != session.StateDeleted {
 				t.Fatalf("delete operation = %+v, want deleted", final)
 			}
+			backend.unavailable.Store(false)
 			if _, err := sess.AddTorrentAndPersist(ctx, session.Source{MetainfoPath: torrentPath}); err != nil {
 				t.Fatalf("readd identical torrent: %v", err)
 			}
