@@ -384,6 +384,22 @@ go test -race ./...
 
 CI 会执行上述检查，并额外运行 golangci-lint、配置生成物逐字节校验（`config-docs`）、Docker 配置/SMB 冒烟和真实 FUSE 挂载测试。
 
+## 发布
+
+正式版本从 `main` 打 `vX.Y.Z` 标签发布，`.github/workflows/release.yml` 会自动完成后续步骤；先把待发布 commit 合入 `main`，再在 `main` 的 HEAD 上打标签：
+
+```bash
+git switch main && git pull --ff-only
+git tag -a v0.1.0 -m "v0.1.0"
+git push origin v0.1.0
+```
+
+- 工作流先校验仓库、标签格式（仅接受 `vX.Y.Z`）与事件 commit，再跑完整的构建、单测、竞态、lint 和真实 FUSE 挂载测试。
+- 测试通过后分架构构建 `linux/amd64`、`linux/arm64` 镜像并做启动校验（`--version` 必须为该标签、OCI 标签指向该 commit），`--platform` 拉起容器跑配置冒烟，再跑 SMB 端到端冒烟。
+- 全部校验通过才登录 GHCR 并推送多架构镜像 `ghcr.io/yakumioto/torrentfs-go:vX.Y.Z`，最后核对已发布 manifest 同时包含两种架构，并把 manifest digest 写入工作流摘要。
+- 标签只发布镜像，不会自动创建 Release；正文按上一正式版本至该标签的实际变更撰写，镜像 digest 与 tag 一并记录。
+- 已发布的标签不可重复使用、移动或覆盖；Nightly 只推送 `:nightly-<日期>-<短 SHA>-<run>-<attempt>` 与 `:nightly` 滚动标签，不产生版本标签或 Release。
+
 ## 许可证
 
 本项目使用 [Mozilla Public License 2.0](LICENSE)。

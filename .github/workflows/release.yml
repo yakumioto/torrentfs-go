@@ -1,0 +1,281 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions: {}
+
+concurrency:
+  group: torrentfs-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: Verify trusted release source
+    if: ${{ github.repository == 'yakumioto/torrentfs-go' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Confirm repository, tag shape, and commit
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          REF: ${{ github.ref }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -Eeuo pipefail
+          test "${GITHUB_REPOSITORY}" = "yakumioto/torrentfs-go"
+          : "${TAG:?TAG is required}"
+          : "${COMMIT:?COMMIT is required}"
+          # Only a plain SemVer tag is releasable: nightly stamps and scratch tags
+          # must never overwrite a published version image.
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            printf 'Tag %s is not a vX.Y.Z release tag\n' "$TAG" >&2
+            exit 1
+          fi
+          test "$REF" = "refs/tags/$TAG"
+          if [[ ! "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            printf 'Unexpected event SHA: %s\n' "$COMMIT" >&2
+            exit 1
+          fi
+          printf 'release tag %s at %s\n' "$TAG" "$COMMIT"
+
+  test:
+    name: build, vet, unit and race tests
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: ./.github/actions/go-quality
+        with:
+          mode: test
+
+  lint:
+    name: golangci-lint
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: ./.github/actions/go-quality
+        with:
+          mode: lint
+
+  fuse:
+    name: real FUSE mount tests (required)
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      TF_FUSE_REQUIRED: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: ./.github/actions/go-quality
+        with:
+          mode: fuse
+
+  image:
+    name: Build, validate, and publish version image
+    needs: [guard, test, lint, fuse]
+    if: ${{ needs.guard.result == 'success' && needs.test.result == 'success' && needs.lint.result == 'success' && needs.fuse.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE_REPOSITORY: ghcr.io/yakumioto/torrentfs-go
+      DOCKER_BUILD_RECORD_UPLOAD: "false"
+      DOCKER_BUILD_SUMMARY: "false"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Derive immutable release identity
+        id: metadata
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -Eeuo pipefail
+          : "${TAG:?TAG is required}"
+          : "${COMMIT:?COMMIT is required}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            printf 'Tag %s is not a vX.Y.Z release tag\n' "$TAG" >&2
+            exit 1
+          fi
+          if [[ ! "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            printf 'Unexpected event SHA: %s\n' "$COMMIT" >&2
+            exit 1
+          fi
+          [[ "$(git rev-parse HEAD)" == "$COMMIT" ]]
+          commit_timestamp="$(git show -s --format=%cI "$COMMIT")"
+          created="$(date -u -d "$commit_timestamp" +%Y-%m-%dT%H:%M:%SZ)"
+          printf 'version=%s\n' "$TAG" >> "$GITHUB_OUTPUT"
+          printf 'created=%s\n' "$created" >> "$GITHUB_OUTPUT"
+          printf 'amd64_tag=torrentfs-release-validation:%s-amd64\n' "$TAG" >> "$GITHUB_OUTPUT"
+          printf 'arm64_tag=torrentfs-release-validation:%s-arm64\n' "$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Build Linux amd64 validation image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          build-args: |
+            VERSION=${{ steps.metadata.outputs.version }}
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          tags: ${{ steps.metadata.outputs.amd64_tag }}
+          load: true
+          provenance: false
+          sbom: false
+          labels: |
+            org.opencontainers.image.created=${{ steps.metadata.outputs.created }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.metadata.outputs.version }}
+            org.opencontainers.image.ref.name=${{ steps.metadata.outputs.version }}
+
+      - name: Inspect and start Linux amd64 validation image
+        shell: bash
+        env:
+          IMAGE: ${{ steps.metadata.outputs.amd64_tag }}
+          PLATFORM: linux/amd64
+          EXPECTED_CREATED: ${{ steps.metadata.outputs.created }}
+          EXPECTED_TAG: ${{ steps.metadata.outputs.version }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -Eeuo pipefail
+          test "$(docker image inspect "$IMAGE" --format '{{.Os}}/{{.Architecture}}')" = "linux/amd64"
+          test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.created"}}')" = "$EXPECTED_CREATED"
+          test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$EXPECTED_SHA"
+          test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')" = "$EXPECTED_TAG"
+          docker run --rm --platform "$PLATFORM" "$IMAGE" -h >/dev/null
+          test "$(docker run --rm --platform "$PLATFORM" "$IMAGE" --version)" = "torrentfs $EXPECTED_TAG"
+
+          # The same non-root, zero-capability configuration gate as nightly, so a
+          # release cannot ship with a container contract the rolling image rejects.
+          TF_SMOKE_IMAGE="$IMAGE" ./scripts/docker-config-smoke.sh
+
+      - name: Build Linux arm64 validation image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          build-args: |
+            VERSION=${{ steps.metadata.outputs.version }}
+          context: .
+          file: ./Dockerfile
+          platforms: linux/arm64
+          tags: ${{ steps.metadata.outputs.arm64_tag }}
+          load: true
+          provenance: false
+          sbom: false
+          labels: |
+            org.opencontainers.image.created=${{ steps.metadata.outputs.created }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.metadata.outputs.version }}
+            org.opencontainers.image.ref.name=${{ steps.metadata.outputs.version }}
+
+      - name: Inspect and start Linux arm64 validation image
+        shell: bash
+        env:
+          IMAGE: ${{ steps.metadata.outputs.arm64_tag }}
+          PLATFORM: linux/arm64
+          EXPECTED_CREATED: ${{ steps.metadata.outputs.created }}
+          EXPECTED_TAG: ${{ steps.metadata.outputs.version }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -Eeuo pipefail
+          test "$(docker image inspect "$IMAGE" --format '{{.Os}}/{{.Architecture}}')" = "linux/arm64"
+          test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.created"}}')" = "$EXPECTED_CREATED"
+          test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$EXPECTED_SHA"
+          test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')" = "$EXPECTED_TAG"
+          docker run --rm --platform "$PLATFORM" "$IMAGE" -h >/dev/null
+          test "$(docker run --rm --platform "$PLATFORM" "$IMAGE" --version)" = "torrentfs $EXPECTED_TAG"
+
+      - name: Run the reduced-privilege native SMB end-to-end smoke
+        run: ./scripts/docker-smb-smoke.sh
+
+      - name: Log in to GHCR after validation
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push release multi-platform image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          build-args: |
+            VERSION=${{ steps.metadata.outputs.version }}
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.IMAGE_REPOSITORY }}:${{ steps.metadata.outputs.version }}
+          provenance: false
+          sbom: false
+          labels: |
+            org.opencontainers.image.created=${{ steps.metadata.outputs.created }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.metadata.outputs.version }}
+            org.opencontainers.image.ref.name=${{ steps.metadata.outputs.version }}
+
+      # The tag is the release contract: the published manifest must resolve for
+      # both architectures and carry this commit as its revision label.
+      - name: Verify published manifest and digest
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          VERSION: ${{ steps.metadata.outputs.version }}
+        run: |
+          set -Eeuo pipefail
+          reference="$IMAGE_REPOSITORY:$VERSION"
+          raw="$(docker buildx imagetools inspect "$reference" --raw)"
+          printf '%s' "$raw" | jq -e '[.manifests[].platform | "\(.os)/\(.architecture)"] | sort == ["linux/amd64","linux/arm64"]' >/dev/null
+          digest="sha256:$(printf '%s' "$raw" | sha256sum | cut -d' ' -f1)"
+          for platform_digest in $(printf '%s' "$raw" | jq -r '.manifests[].digest'); do
+            test -n "$platform_digest"
+            docker buildx imagetools inspect "$IMAGE_REPOSITORY@$platform_digest" --raw >/dev/null
+          done
+          printf 'published %s\n' "$reference"
+          printf 'manifest digest %s\n' "$digest"
+          printf 'source commit %s\n' "$EXPECTED_SHA"
+          {
+            printf '### Release image\n\n'
+            printf '| reference | digest | platforms |\n| --- | --- | --- |\n'
+            printf '| `%s` | `%s` | `linux/amd64`, `linux/arm64` |\n' "$reference" "$digest"
+          } >> "$GITHUB_STEP_SUMMARY"
