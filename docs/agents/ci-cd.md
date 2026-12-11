@@ -14,7 +14,7 @@
 1. **四个作业，按「需要的运行时能力」切**：`quality`（Go+Node 的静态检查）、`test`（Go 单测与竞态）、`fuse`（真实挂载）、`docker`（容器冒烟）。彼此无 `needs`，并行跑。
 2. **每个作业都必须先建 `web/dist`**：Go 包用 `//go:embed` 嵌入前端产物（`web/embed.go:9`），任何要编译 Go 的作业都绕不开 `npm ci && npm run build`。这就是「作业数不能无限拆」的物理原因，也是每个作业约 50s 前端固定成本的来源。
 3. **`release.yml` 是唯一构建并推送镜像的地方**，由 `vX.Y.Z` 标签触发。PR 与 `main` 的流水线不构建、不推送镜像。
-4. **nightly 已删除**：`nightly.yml`、`:nightly` 滚动标签、`scripts/nightly-build.sh` 一并移除。GHCR 上残留的 `nightly` 标签不再更新，属历史残留。
+4. **nightly 已删除**：`nightly.yml`、`:nightly` 滚动标签、`scripts/nightly-build.sh` 一并移除；同一天把 GHCR 包里的历史 nightly 版本全部删除，现在只有 `v0.1.0`。
 5. **`paths-ignore` 与「将来启用必需检查」互斥**：被 path filter 跳过的 workflow 会让必需检查停在 Pending；要启用必需检查，必须改成 job 级 `if:`（详见第三节问题 7）。成对决定，不能只改一半。
 6. **冒烟脚本用 `TF_SMOKE_IMAGE` 复用同一次镜像构建**：`docker` 作业先 `docker build` 一次打上 `torrentfs-ci-smoke:<sha>`，两个脚本都通过这个环境变量指向它；不设时脚本才会各自构建（本地单跑脚本就是这种情况）。
 7. **action 固定到 commit SHA，不要随手升级**：`actions/checkout@11d5960a…`(#v4)、`actions/setup-node@49933ea5…`(#v4)、`actions/setup-go@40f1582b…`(#v5) 都是完整 SHA + 版本注释。升级一个 action 会改变门禁行为与供应链来源，应当是一个单独的决定，并核对它的 changelog；混在功能 PR 里升级等于让评审同时面对业务改动与门禁实现改动。
@@ -294,7 +294,7 @@ jobs:
 
 - `schedule` 的语义：POSIX cron、默认 UTC、可选 IANA 时区、只在**默认分支的最新提交**上运行、最短间隔 5 分钟——[workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)。注意 `on.schedule` 只接受 `cron`，不能加 `paths` 之类过滤，所以定时构建只能整跑或整不跑。
 - 本仓库的「每日构建」其实在 `ca5abaf` 之后已经变成 `push[main]`，每次合并在 CI 之外再加 24–30 分钟。它跑的门禁与 `ci.yml` 完全一致，多出来的产物只有 `:nightly*` 镜像，而部署用的是正式版本 tag → **`main` 上的镜像没有消费者**。
-- 删掉之后的不再发生的事：`Dockerfile` 里的 `node:22.23.2-bookworm-slim` / `golang:1.27` / `debian:bookworm-slim` 不会因为上游打了安全补丁就自动进入新镜像；`go.mod`、`web/package-lock.json` 的依赖也不会被夜间构建顺手验证。GHCR 上已存在的 `:nightly` 标签会成为不再更新的历史残留。
+- 删掉之后的不再发生的事：`Dockerfile` 里的 `node:22.23.2-bookworm-slim` / `golang:1.27` / `debian:bookworm-slim` 不会因为上游打了安全补丁就自动进入新镜像；`go.mod`、`web/package-lock.json` 的依赖也不会被夜间构建顺手验证。GHCR 上已存在的 nightly 版本已于 2026-12-11 全部删除（`gh api .../versions/<id> -X DELETE`），包内只剩 `v0.1.0`。
 
 **补偿手段（官方能力）**
 
@@ -398,7 +398,7 @@ gh api -X PUT repos/yakumioto/torrentfs-go/rulesets/23522207 --input ruleset.jso
 3. **是否引入 Dependabot / Renovate** 来补偿 nightly 删除。收益是基础镜像与依赖不再靠人肉发现；代价是每周若干 PR 与相应 CI 分钟，且 `docker` 生态的更新会打进镜像 digest。
 4. **`fuse` 作业是否在 PR 上常跑，还是按路径（`internal/vfs/`、`filesystem/`、`smb/`、`stream/`、`internal/session/`）条件触发**。常跑 = 每次 PR 约 141s、但覆盖最全；按路径 = 省钱，但漏判一次就等于「没验」。当前选择常跑。
 5. **Release 是否值得加 buildx 的 GHA 层缓存**（`--cache-to type=gha,mode=max` / `--cache-from type=gha`，参数见 [docker buildx GHA cache](https://docs.docker.com/build/cache/backends/gha/)）。双架构 image 作业实测 1082s，缓存后预计能砍掉一半以上；代价是恢复一份外部缓存、以及 10 GB 缓存配额的占用，且缓存不可完全复现「干净构建」的保证。
-6. **GHCR 上残留的 `:nightly` 标签怎么处理**。它已经不再更新，但仍在 registry 里；删掉它是不可逆操作，需要发布者本人决定。
+6. ~~**GHCR 上残留的 `:nightly` 标签怎么处理**~~：已处置。2026-12-11 经发布者授权删除该包中除 `v0.1.0` 以外的 147 个历史版本（每个 nightly 构建会留下 1 个带标签的索引 + 2 个无标签平台清单，所以按版本删而不是只删标签）；删完复核 `docker manifest inspect ghcr.io/yakumioto/torrentfs-go:v0.1.0` 仍返回双架构 index、digest 未变。这一步需要 `gh` 带 `read:packages` + `delete:packages` 作用域。
 
 已落地、不必再议的一条：`docker` 作业改成**一次镜像构建 + `TF_SMOKE_IMAGE` 复用**（原先是两个作业各建一次，97s + 113s）。代价是第二个冒烟脚本验的镜像来自本作业的构建，两个脚本之间不再互相独立；这也是「合并作业换取分钟数」的典型代价，接受它是因为失败时仍能从步骤名区分是哪套冒烟挂了。
 

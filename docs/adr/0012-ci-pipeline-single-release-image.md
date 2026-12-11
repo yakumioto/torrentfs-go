@@ -53,6 +53,6 @@
 - 一次 pull request 的作业从 6 个降到 4 个；`main` 上少一条 25–35 分钟的重复流水线，也不再产生滚动镜像。
 - 检查名称从六个变成四个。仓库的 Protected ruleset（id `23522207`）没有配置必需状态检查，因此改名不影响合并；若将来要配必需检查，按这四个名字配。
 - **`paths-ignore` 与必需检查互斥**：被 workflow 级路径过滤跳过的 workflow 不会产生任何检查，GitHub 会把对应的必需检查一直挂在 Pending 上，纯文档 PR 将永远无法合并（job 级 `if:` 跳过的作业反而报 Success）。当前没有必需检查，所以无影响；一旦要配，必须先把过滤改成 job 级 `if:` 或用一个始终运行的门禁作业兜住。
-- 原 `:nightly` 标签不再更新。GHCR 上已有的 `nightly` 标签成为历史残留，需要时手工清理。
+- 原 `:nightly` 标签不再更新。2026-12-11 当天把 `ghcr.io/yakumioto/torrentfs-go` 里除 `v0.1.0` 以外的历史版本全部删除（含索引与平台清单共 147 个版本），包内只剩 `v0.1.0`；删除后复核 `docker manifest inspect` 仍返回含 `linux/amd64` 与 `linux/arm64` 的 index，digest 未变。
 - 前端断言只在 `quality` 里出现：`test`/`fuse` 失败即为 Go 侧问题，归因更直接，但单个作业的失败信息面变窄了。
 - 删除定时构建后，基础镜像与依赖不会自动刷新；要刷新就发一个新版本（打 tag 走 `release.yml`），或先补上依赖机器人。
