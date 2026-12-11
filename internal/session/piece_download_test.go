@@ -457,6 +457,16 @@ func TestPieceDownloadExpiresWhenTimeoutElapsesWithNoPeer(t *testing.T) {
 	// fall back once it is no longer in flight: still reading right after
 	// (the grace window is still open), then idle once it elapses, since
 	// nothing was ever fetched into the cache to justify a probe connection.
+	//
+	// Expiry is published by the task's timeout while the fetch loop is still
+	// unwinding, and that loop stamps the read activity this grace window is
+	// measured from, so the clock must not advance until it has released its
+	// slot (it stamps first, then releases).
+	if err := waitFor(ctx, func() bool {
+		return session.PieceDownloadFetchSlotReleasedForTest(state)
+	}); err != nil {
+		t.Fatalf("piece download fetch loop never stopped: %v", err)
+	}
 	session.AllocateConnectionsForTest(sess)
 	if got := session.ConnectionStateForTest(state); got != "reading" {
 		t.Fatalf("torrent right after its piece download expired is in state %q, want reading", got)

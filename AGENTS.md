@@ -91,14 +91,13 @@ golangci-lint run ./...
 
 ## 八、当前基线
 
-最近核验：2026-12-11，`main` = `3766f3e2a807c804f622d8eaae6b91689951c9e6`。
+最近核验：2026-12-11。本文件不记录自身所在 commit 的 SHA：那个哈希会被本文件自己的提交立刻作废。接手任务时用 `git rev-parse origin/main` 核对实际 HEAD，再比对下面各项。
 
-- 远端仓库：`origin` = `git@github.com:yakumioto/torrentfs-go.git`，默认分支 `main`，远端当前只有 `main` 一个分支。
-- 合并方式：`main` 受 Protected ruleset（id `23522207`）保护，必须通过 PR 合并，只允许 squash 与 rebase；直接 push 被拒绝（GH013）。
-- 版本与发布：没有 `vX.Y.Z` 正式版本 tag，起始版本 `v0.1.0`；历史遗留的 `nightly-20260916-6a5bfa0-35141298317` tag 与其 Pre-release 已于 2026-12-11 删除，远端 Releases 目前为空。
+- 远端仓库：`origin` = `git@github.com:yakumioto/torrentfs-go.git`，默认分支 `main`，远端只有 `main` 一个分支（合并后自动删除 head 分支）。
+- 合并方式：`main` 受 Protected ruleset（id `23522207`）保护，必须通过 PR 合并，只允许 squash 与 rebase，要求线性历史；直接 push 被拒绝（GH013）。该 ruleset 不要求审批数，也没有配置必需状态检查——等 CI 变绿是纪律，不是门禁，别把「能合」当成「该合」。
+- 版本与发布：没有 `vX.Y.Z` 正式版本 tag，起始版本 `v0.1.0`；历史遗留的 `nightly-20260916-6a5bfa0-35141298317` tag 与其 Pre-release 已于 2026-12-11 删除，远端 Releases 为空。
 - 镜像：`ghcr.io/yakumioto/torrentfs-go`，Nightly 滚动 tag 为 `nightly`，正式版本镜像随 `v0.1.0` 首次发布。
-- CI：[通过](https://github.com/yakumioto/torrentfs-go/actions/runs/48515163404)。
-- Nightly：[失败](https://github.com/yakumioto/torrentfs-go/actions/runs/48515162137)：`internal/session` 的 `TestPieceDownloadSessionCloseMarksRecordCancelled` 失败，lint、FUSE 与镜像发布 job 因依赖它而跳过；同一 commit 的 CI 通过，判断为偶发且未单独复现。
+- 分片下载的终态竞态：2026-12-11 前后，`internal/session` 的分片下载测试在 CI 与 Nightly 上持续偶发失败，表现为「session 关闭被记成 `completed`」「终态已可见但终态日志还没写」「过期后仍按读取状态计算连接宽限」。根因同一类：终态发布早于后台 goroutine 收敛。修复方式是让完成断言同时看 `taskCtx.Err()`、把日志与读活动的时间戳放在终态发布的可观测序列里、并让测试等待后台收敛再推进假时钟，回归用例见 `TestPieceDownloadSessionCloseMarksRecordCancelled`、`TestPieceDownloadLogsStartAndFinish`、`TestPieceDownloadExpiresWhenTimeoutElapsesWithNoPeer`。再遇到同族失败，先查终态与后台 goroutine 的收敛顺序，不要直接判偶发并重跑。
 - 未独立验证本地全套测试、实际播放器和 NAS 部署。
 
 这只是最近一次观察，不代表后续 commit。接手任务时核对实际 HEAD 与检查结果；状态变化后按需更新。交付时列明改动、已执行检查及结果、未验项和阻塞，不记录未经验证的结论。

@@ -284,6 +284,14 @@ func MetadataStageConnectionsForTest() int {
 	return metadataConns
 }
 
+// PieceDownloadFetchSlotReleasedForTest reports whether a torrent's piece
+// download fetch loop has already released its concurrency slot. A task
+// reaching a terminal state and its fetch loop finishing are two separate
+// moments: the loop records the read activity and then releases the slot. Test-only.
+func PieceDownloadFetchSlotReleasedForTest(st *Torrent) bool {
+	return st.pieceDownloadActive.Load() == 0
+}
+
 // AllocateConnectionsForTest runs one connection allocation pass. Test-only.
 func AllocateConnectionsForTest(s *Session) {
 	s.allocateConnections()
