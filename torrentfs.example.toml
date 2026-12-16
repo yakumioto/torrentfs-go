@@ -68,6 +68,15 @@ no_port_forwarding = true
 # client's built-in bootstrap list.
 bootstrap_nodes = []
 
+[experiments.download]
+# Mode selects the reporting model: baseline or underreport. It defaults
+# to baseline, the control arm that reports the real counters. There is no
+# inference: a ratio needs its mode or the experiment refuses to start.
+mode = "baseline"
+# Ratio scales the reported downloaded counter in underreport mode: the
+# announce reports real downloaded times this factor, in the range (0, 1].
+ratio = "0"
+
 [experiments.seeding]
 # Mode selects what the announce reports for a claimed torrent: baseline
 # reports the client's real remaining bytes, the control arm that measures

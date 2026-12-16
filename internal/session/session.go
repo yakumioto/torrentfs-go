@@ -48,6 +48,9 @@ type sessionOptions struct {
 	// seedingSettings, when non-nil, overrides the seeding claim experiment
 	// settings the session starts with. The experiment itself is always on.
 	seedingSettings *experiments.SeedingRuntimeSettings
+	// downloadSettings, when non-nil, overrides the download report experiment
+	// settings the session starts with. The experiment itself is always on.
+	downloadSettings *experiments.DownloadRuntimeSettings
 	// deleteFlushTimeout bounds the synchronous stopped announce a deletion
 	// sends before dropping the torrent. Zero means the default.
 	deleteFlushTimeout time.Duration
@@ -308,6 +311,17 @@ func newWithClientConfig(cfg config.Config, torrentsDir string, customize func(*
 	experimentReporter.SetSeedingRuntime(seedingSettings)
 	if experimentRecorder != nil {
 		experimentRecorder.WriteSeedingSettings(seedingSettings)
+	}
+	// The download report experiment is always on the same way: an
+	// unconfigured experiment is the baseline arm that reports the real
+	// counters unchanged.
+	downloadSettings := experiments.DefaultDownloadSettings()
+	if options.downloadSettings != nil {
+		downloadSettings = *options.downloadSettings
+	}
+	experimentReporter.SetDownloadRuntime(downloadSettings)
+	if experimentRecorder != nil {
+		experimentRecorder.WriteDownloadSettings(downloadSettings)
 	}
 	var streamSigner *stream.Signer
 	if cfg.STRM.BaseURL != "" {

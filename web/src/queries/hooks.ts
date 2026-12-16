@@ -6,6 +6,7 @@ import type {
   ConfigSaveRequest,
   ConfigSaveResult,
   ConfigView,
+  DownloadExperimentView,
   ExperimentView,
   HandoffTarget,
   Operation,
@@ -460,6 +461,22 @@ export function useSeedingExperiment(api: ApiClient, enabled: boolean) {
   return useQuery<SeedingExperimentView>({
     queryKey: queryKeys.seedingExperiment,
     queryFn: ({ signal }) => api.getSeedingExperiment(signal),
+    enabled,
+    refetchInterval: EXPERIMENT_POLL_INTERVAL,
+    refetchIntervalInBackground: false,
+    retry: shouldRetry,
+    retryDelay,
+  });
+}
+
+/**
+ * Polls the always-on download report experiment: the settings in force and
+ * each announced torrent's real versus reported downloaded counters.
+ */
+export function useDownloadExperiment(api: ApiClient, enabled: boolean) {
+  return useQuery<DownloadExperimentView>({
+    queryKey: queryKeys.downloadExperiment,
+    queryFn: ({ signal }) => api.getDownloadExperiment(signal),
     enabled,
     refetchInterval: EXPERIMENT_POLL_INTERVAL,
     refetchIntervalInBackground: false,

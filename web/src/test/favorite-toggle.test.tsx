@@ -106,6 +106,9 @@ describe('favorite toggle', () => {
           torrents: [],
         }));
       }
+      if (url.endsWith('/experiments/download')) {
+        return Promise.resolve(jsonResponse({ settings: { mode: 'baseline', ratio: 0 }, torrents: [] }));
+      }
       if (init?.method === 'PUT') {
         favorited = true;
         return Promise.resolve(jsonResponse(torrent({ favorite: true })));

@@ -83,6 +83,7 @@ type fakeBackend struct {
 
 	experimentStatus session.ExperimentStatus
 	seedingStatus    session.SeedingExperimentStatus
+	downloadStatus   session.DownloadExperimentStatus
 
 	pieceDownloadID      string
 	pieceDownloadRanges  []session.PieceRange
@@ -236,6 +237,12 @@ func (f *fakeBackend) SeedingExperimentStatus() session.SeedingExperimentStatus 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.seedingStatus
+}
+
+func (f *fakeBackend) DownloadExperimentStatus() session.DownloadExperimentStatus {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.downloadStatus
 }
 
 func (f *fakeBackend) SetSeedingClaim(_ context.Context, id string, claimed bool) (session.TorrentView, error) {

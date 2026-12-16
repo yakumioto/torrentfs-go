@@ -133,6 +133,9 @@ describe('Header refresh control', () => {
       if (url.endsWith('/experiments/seeding')) {
         return Promise.resolve(jsonResponse(seedingExperiment()));
       }
+      if (url.endsWith('/experiments/download')) {
+        return Promise.resolve(jsonResponse({ settings: { mode: 'baseline', ratio: 0 }, torrents: [] }));
+      }
       listRequests += 1;
       if (listRequests === 1) {
         return Promise.resolve(jsonResponse([torrent]));
@@ -144,7 +147,7 @@ describe('Header refresh control', () => {
     const navigationError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     renderApp('/', fetchMock);
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5));
     fetchMock.mockClear();
 
     const refreshButton = screen.getByRole('button', { name: '刷新数据' });
@@ -181,6 +184,9 @@ describe('Header refresh control', () => {
       }
       if (url.endsWith('/experiments/seeding')) {
         return Promise.resolve(jsonResponse(seedingExperiment()));
+      }
+      if (url.endsWith('/experiments/download')) {
+        return Promise.resolve(jsonResponse({ settings: { mode: 'baseline', ratio: 0 }, torrents: [] }));
       }
       if (url.endsWith('/handoff')) {
         return Promise.resolve(jsonResponse({ configured: true, target: 'http://nas:9091' }));

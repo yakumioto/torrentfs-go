@@ -40,6 +40,7 @@ type Backend interface {
 	RuntimeStats() session.RuntimeStatsView
 	ExperimentStatus() session.ExperimentStatus
 	SeedingExperimentStatus() session.SeedingExperimentStatus
+	DownloadExperimentStatus() session.DownloadExperimentStatus
 }
 
 // CategoryBackend is the optional category management surface. Keeping it
@@ -165,6 +166,7 @@ func New(cfg config.Config, backend Backend, opts ...Option) (*Server, error) {
 	mux.HandleFunc("PUT /api/v1/config", s.handleSaveConfig)
 	mux.HandleFunc("GET /api/v1/experiments/upload", s.handleGetExperiment)
 	mux.HandleFunc("GET /api/v1/experiments/seeding", s.handleGetSeedingExperiment)
+	mux.HandleFunc("GET /api/v1/experiments/download", s.handleGetDownloadExperiment)
 	mux.HandleFunc("GET /api/v1/torrents/{id}/status", s.handleStatus)
 	mux.HandleFunc("PUT /api/v1/torrents/{id}/piece-download", s.handleStartPieceDownload)
 	mux.HandleFunc("GET /api/v1/torrents/{id}/piece-download", s.handleGetPieceDownload)

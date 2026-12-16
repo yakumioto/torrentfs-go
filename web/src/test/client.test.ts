@@ -84,6 +84,25 @@ describe('ApiClient', () => {
     expect(new Headers(request.headers).get('Authorization')).toBe('Bearer opaque');
   });
 
+  it('reads the download report experiment from its own endpoint', async () => {
+    const experiment = {
+      settings: { mode: 'underreport', ratio: 0.5 },
+      torrents: [{
+        info_hash: 'abc123',
+        real_downloaded_bytes: 4096,
+        real_downloaded_at_last_announce_bytes: 4000,
+        reported_downloaded_bytes: 2000,
+        last_announce_at: '2026-12-16T15:12:00Z',
+      }],
+    };
+    vi.mocked(fetch).mockResolvedValue(response(experiment));
+    const api = new ApiClient({ getToken: () => 'opaque' });
+    await expect(api.getDownloadExperiment()).resolves.toEqual(experiment);
+    const [url, request] = vi.mocked(fetch).mock.calls.at(-1) as [string, RequestInit];
+    expect(url).toBe('/api/v1/experiments/download');
+    expect(request.method ?? 'GET').toBe('GET');
+  });
+
   it('reports WWW-Authenticate and invokes the unauthorized hook only for management calls', async () => {
     const onUnauthorized = vi.fn();
     vi.mocked(fetch)

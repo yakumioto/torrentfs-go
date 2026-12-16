@@ -524,7 +524,7 @@ describe('ConfigPage', () => {
     const category = screen.getByTestId('config-category-experiments');
     expect(category).toHaveAttribute('id', 'experiments');
     expect(within(category).getByText('实验')).toBeInTheDocument();
-    expect(within(category).getByText(/上传统计实验常驻运行/)).toBeInTheDocument();
+    expect(within(category).getByText(/上传、做种声明与下载上报实验常驻运行/)).toBeInTheDocument();
     expect(within(category).getByRole('heading', { name: '上传实验' })).toBeInTheDocument();
     expect(within(category).getByRole('article', { name: 'experiments.upload.mode' })).toBeInTheDocument();
   });

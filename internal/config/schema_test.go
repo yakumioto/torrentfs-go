@@ -553,6 +553,7 @@ func TestEnumeratedConfigurationKeysListTheirValues(t *testing.T) {
 		"smb.strm":                 {"auto", "on", "off"},
 		"experiments.upload.mode":  {"baseline", "inject", "amplify"},
 		"experiments.seeding.mode": {"baseline", "claim"},
+		"experiments.download.mode": {"baseline", "underreport"},
 	}
 	for _, key := range Schema() {
 		values, ok := want[key.Path]

@@ -126,6 +126,9 @@ describe('seeding claim experiment', () => {
       if (url.endsWith('/experiments/seeding')) {
         return Promise.resolve(jsonResponse(seedingExperiment({ torrents: [{ info_hash: 'abc123', claimed: true, real_left_bytes: 0, reported_left_bytes: 0, last_announce_at: null }] })));
       }
+      if (url.endsWith('/experiments/download')) {
+        return Promise.resolve(jsonResponse({ settings: { mode: 'baseline', ratio: 0 }, torrents: [] }));
+      }
       return Promise.resolve(jsonResponse([
         torrent({ activity: 'idle', seeding_claim: true }),
         torrent({ id: 'torrent-2', name: 'Beta movie', info_hash: 'def456', activity: 'uploading' }),
@@ -159,6 +162,9 @@ describe('seeding claim experiment', () => {
       }
       if (url.endsWith('/experiments/seeding')) {
         return Promise.resolve(jsonResponse(seedingExperiment({ torrents: [{ info_hash: 'abc123', claimed: false, real_left_bytes: 2048, reported_left_bytes: 0, last_announce_at: '2026-12-08T03:00:00Z' }] })));
+      }
+      if (url.endsWith('/experiments/download')) {
+        return Promise.resolve(jsonResponse({ settings: { mode: 'baseline', ratio: 0 }, torrents: [] }));
       }
       if (url.endsWith('/handoff')) {
         return Promise.resolve(jsonResponse({ configured: false, target: '' }));

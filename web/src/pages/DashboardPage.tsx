@@ -9,7 +9,7 @@ import { CategoryManagementDialog } from '../components/dialogs/CategoryManageme
 import { PruneTorrentsDialog } from '../components/dialogs/PruneTorrentsDialog';
 import { ExperimentSummaryCard } from '../components/experiments/ExperimentSummaryCard';
 import { TorrentList } from '../components/torrents/TorrentList';
-import { useExperiment, useRuntimeStats, useSeedingExperiment, useTorrentList } from '../queries/hooks';
+import { useDownloadExperiment, useExperiment, useRuntimeStats, useSeedingExperiment, useTorrentList } from '../queries/hooks';
 import { filterTorrents, summarizeTorrents, type TorrentFilter } from '../queries/filter';
 import {
   DEFAULT_TORRENT_SORT,
@@ -43,6 +43,7 @@ export function DashboardPage() {
   const statsQuery = useRuntimeStats(auth.api, auth.isReady && visible);
   const experimentQuery = useExperiment(auth.api, auth.isReady && visible);
   const seedingQuery = useSeedingExperiment(auth.api, auth.isReady && visible);
+  const downloadQuery = useDownloadExperiment(auth.api, auth.isReady && visible);
   const sourceTorrents = query.data;
   const filteredTorrents = useMemo(() => filterTorrents(sourceTorrents ?? [], search, filter), [filter, search, sourceTorrents]);
   const torrents = useMemo(() => sortTorrents(filteredTorrents, sort), [filteredTorrents, sort]);
@@ -138,7 +139,7 @@ export function DashboardPage() {
         </div>
       )}
 
-      <ExperimentSummaryCard query={experimentQuery} seedingQuery={seedingQuery} />
+      <ExperimentSummaryCard query={experimentQuery} seedingQuery={seedingQuery} downloadQuery={downloadQuery} />
 
       <section aria-label="任务摘要" className={styles.summary}>
         <div className={styles.summaryCard}>

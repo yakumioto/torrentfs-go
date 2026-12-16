@@ -193,3 +193,15 @@ _Avoid_: 总上传量、历史流量
 **上报上传量** (Reported Uploaded)：
 announce 中告知 tracker 的累计上传字节数；由真实上传量叠加累计上传量基线、再经实验改写得出，baseline 下等于累计上传量。
 _Avoid_: 虚报量、tracker 上传量
+
+**真实下载量** (Real Downloaded)：
+announce 中客户端根据实际接收字节算出的累计下载量，与上传统计的 `downloaded` 参数同源；不因实验改写而改变。
+_Avoid_: 实际下载、真下载
+
+**上报下载量** (Reported Downloaded)：
+announce 中实际发给 tracker 的 `downloaded` 字节数；下载上报实验的 underreport 模式把它改写为真实下载量乘以比例，baseline 下等于真实下载量。
+_Avoid_: 虚报下载、tracker 下载量
+
+**下载上报实验** (Download Report Experiment)：
+由 `[experiments.download]` 承载的实验：baseline 如实上报真实下载量；underreport 按 `ratio`（大于 0 且不超过 1）降低上报的累计下载量。模式与比例可热应用，只改写 HTTP(S) announce 里的 `downloaded`，不改 `uploaded` 与 `left`。
+_Avoid_: 低报刷流、下载作弊

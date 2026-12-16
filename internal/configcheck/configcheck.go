@@ -63,43 +63,53 @@ func configurationNamesExperiment(err error) bool {
 		return false
 	}
 	for _, field := range validationErrs.Fields() {
-		if strings.HasPrefix(field, "experiments.upload.") {
+		if strings.HasPrefix(field, "experiments.upload.") || strings.HasPrefix(field, "experiments.download.") {
 			return true
 		}
 	}
 	return false
 }
 
-// ExperimentError reports a cross-field rule of the upload statistics
-// experiment.
+// ExperimentError reports a cross-field rule of an experiment.
 //
 // The rules relate one setting to another, so the error has no single key to
 // attribute the problem to. It carries the section instead, which is the
 // stable place the configuration page shows the problem.
 type ExperimentError struct {
+	// Section is the configuration section the rule belongs to, such as
+	// "experiments.upload" or "experiments.download".
+	Section string
 	// Err is the rule the experiment reported.
 	Err error
 }
 
 // Error renders the experiment rule the way a start reports it.
 func (e *ExperimentError) Error() string {
-	return fmt.Sprintf("config: experiments.upload experiment: %v", e.Err)
+	section := e.Section
+	if section == "" {
+		section = "experiments.upload"
+	}
+	return fmt.Sprintf("config: %s experiment: %v", section, e.Err)
 }
 
 // Unwrap returns the experiment rule so errors.Is and errors.As reach it.
 func (e *ExperimentError) Unwrap() error { return e.Err }
 
-// checkExperiment reports the rules of the upload statistics experiment that
-// relate one setting to another.
+// checkExperiment reports the rules of the experiments that relate one
+// setting to another.
 //
 // The rules live in the experiment package, because they decide what a set of
 // settings means. The configuration package cannot import it without a cycle,
 // so the check lives here, above both.
 func checkExperiment(cfg config.Config) error {
+	var problems []error
 	if _, err := experiments.SettingsFrom(cfg.Experiments.Upload); err != nil {
-		return &ExperimentError{Err: err}
+		problems = append(problems, &ExperimentError{Section: "experiments.upload", Err: err})
 	}
-	return nil
+	if _, err := experiments.DownloadSettingsFrom(cfg.Experiments.Download); err != nil {
+		problems = append(problems, &ExperimentError{Section: "experiments.download", Err: err})
+	}
+	return errors.Join(problems...)
 }
 
 // FieldError is one problem of a rejected configuration.
@@ -146,7 +156,11 @@ func (c *fieldErrorCollector) add(err error) {
 		c.errors = append(c.errors, FieldError{Path: typed.Field, Message: typed.Cause.Error()})
 		return
 	case *ExperimentError:
-		c.errors = append(c.errors, FieldError{Path: "experiments.upload", Message: typed.Err.Error()})
+		section := typed.Section
+		if section == "" {
+			section = "experiments.upload"
+		}
+		c.errors = append(c.errors, FieldError{Path: section, Message: typed.Err.Error()})
 		return
 	}
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {

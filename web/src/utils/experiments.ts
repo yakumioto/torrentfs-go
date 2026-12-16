@@ -1,4 +1,6 @@
 import type {
+  DownloadExperimentMode,
+  DownloadExperimentView,
   ExperimentMode,
   ExperimentTorrentStat,
   ExperimentView,
@@ -105,6 +107,40 @@ export function seedingExperimentTorrent(
  */
 export const SEEDING_CLAIM_HINT = '实验标记：仅在 [experiments.seeding] mode = claim 时上报给 tracker';
 
+export interface DownloadExperimentModeOption {
+  value: DownloadExperimentMode;
+  label: string;
+  description: string;
+}
+
+/**
+ * The two arms of the download report experiment. The copy has to keep the
+ * reported value apart from the real counter: which one is active decides
+ * whether the tracker sees the traffic the client actually received.
+ */
+export const DOWNLOAD_EXPERIMENT_MODE_OPTIONS: readonly DownloadExperimentModeOption[] = [
+  {
+    value: 'baseline',
+    label: '基线（真实上报）',
+    description: '不修改上报量，只记录真实下载量与上报值，作为对照组。',
+  },
+  {
+    value: 'underreport',
+    label: '低报下载量',
+    description: '按比例降低上报的累计下载量：上报值 = 真实值 × 比例，用于验证 tracker 能否识别异常。',
+  },
+];
+
+export function downloadExperimentModeOption(
+  mode: DownloadExperimentMode | string | undefined,
+): DownloadExperimentModeOption | undefined {
+  return DOWNLOAD_EXPERIMENT_MODE_OPTIONS.find((option) => option.value === mode);
+}
+
+export function downloadExperimentModeLabel(mode: DownloadExperimentMode | string | undefined): string {
+  return downloadExperimentModeOption(mode)?.label ?? '—';
+}
+
 /**
  * Reported minus real at the last announce. This must compare the two counters
  * at the same instant: the tracker only receives a new value during an
@@ -142,6 +178,14 @@ export function experimentTorrentStat(view: ExperimentView | undefined, infoHash
     return undefined;
   }
   return view.torrents.find((stat) => stat.info_hash === infoHash);
+}
+
+/** The download report row of one torrent, matched by hex info hash. */
+export function downloadExperimentTorrent(view: DownloadExperimentView | undefined, infoHash: string) {
+  if (view === undefined || infoHash === '' || !Array.isArray(view.torrents)) {
+    return undefined;
+  }
+  return view.torrents.find((torrent) => torrent.info_hash === infoHash);
 }
 
 /** Indexes per-torrent experiment counters by info hash for the task list. */

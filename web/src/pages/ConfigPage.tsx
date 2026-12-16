@@ -66,6 +66,8 @@ const SECTION_LABELS: Record<string, string> = {
   handoff: '移种',
   'handoff.transmission': '移交目标（Transmission）',
   'experiments.upload': '上传实验',
+  'experiments.seeding': '做种声明实验',
+  'experiments.download': '下载上报实验',
 };
 
 /**
@@ -74,7 +76,7 @@ const SECTION_LABELS: Record<string, string> = {
  */
 const CATEGORY_DESCRIPTIONS: Record<string, string> = {
   experiments:
-    '上传统计实验常驻运行，默认基线模式；在这里统一调整实验模式与参数，改动按标记立即生效或等待重启。',
+    '上传、做种声明与下载上报实验常驻运行，默认基线模式；在这里统一调整实验模式与参数，改动按标记立即生效或等待重启。',
   handoff:
     '移种把种子交给外部下载器接管：填写 Transmission 的 RPC 地址与认证信息。地址留空即关闭移种，新建任务的入口会保持禁用。',
 };
@@ -152,6 +154,10 @@ const DOCUMENTATION_LABELS: Record<string, string> = {
     '读取连接数是正在被读取的种子（文件句柄处于打开状态，或在读取宽限期内曾经打开过）可使用的 peer 连接配额。如果种子的全部内容已在分片缓存中，则不会用到该配额，因为播放直接由缓存提供。该值至少为 1。',
   'connections.uploading_conns':
     '上传连接数是种子在没有被读取、仅处于上传状态时可使用的 peer 连接配额。没有全局配额上限，每个种子的配额独立计算。设为 0 会关闭上传配额，已缓存的种子只保留一条探测连接。',
+  'experiments.download.mode':
+    '下载上报实验模式选择向 tracker 上报的下载量：baseline（基线，如实上报）或 underreport（低报，按比例降低累计下载量）。默认是 baseline，即对照组。',
+  'experiments.download.ratio':
+    '低报比例是 underreport 模式下上报的累计下载量相对真实下载量的比例（大于 0 且不超过 1）。在 baseline 模式下设置该值会阻止实验启动。',
   'experiments.upload.announce_log':
     'Announce 日志是每次向 tracker 上报时写入一条记录的 JSON Lines 文件。留空则禁用。文件在启动时打开，修改后的值需要重启才能生效。',
   'experiments.upload.cap': '上报上限是单个种子累计上报上传量的上限。',

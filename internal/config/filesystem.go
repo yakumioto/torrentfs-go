@@ -44,6 +44,9 @@ const (
 	// experimentsSeedingModePath is the configuration key that selects whether
 	// a claimed torrent reports itself as a seeder.
 	experimentsSeedingModePath = "experiments.seeding.mode"
+	// experimentsDownloadModePath is the configuration key that selects the
+	// reporting model of the download report experiment.
+	experimentsDownloadModePath = "experiments.download.mode"
 )
 
 // Filesystem groups the settings that describe the file output as a whole.

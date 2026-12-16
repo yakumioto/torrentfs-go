@@ -45,6 +45,7 @@ type Reporter struct {
 	mu                           sync.Mutex
 	runtime                      RuntimeSettings
 	seeding                      SeedingRuntimeSettings
+	download                     DownloadRuntimeSettings
 	claimSource                  SeedingClaimSource
 	byHash                       map[string]*schedule
 	startupReportedUploadedBytes int64
@@ -58,6 +59,10 @@ type schedule struct {
 	claimed      bool
 	realLeft     int64
 	reportedLeft int64
+	// Download report facts recorded on the same announce.
+	downloadMode       DownloadMode
+	realDownloaded     int64
+	reportedDownloaded int64
 }
 
 // ReportedState is one torrent's tracker-visible state at its last announce. It
@@ -80,6 +85,7 @@ func NewReporter(settings Settings, recorder *Recorder) *Reporter {
 		rng:      rand.New(rand.NewSource(settings.Seed)),
 		runtime:  settings.RuntimeSettings,
 		seeding:  DefaultSeedingSettings(),
+		download: DefaultDownloadSettings(),
 		byHash:   make(map[string]*schedule),
 	}
 }
@@ -121,6 +127,47 @@ func (r *Reporter) SeedingRuntimeSettings() SeedingRuntimeSettings {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.seeding
+}
+
+// SetDownloadRuntime applies validated download report settings to every later
+// announce. An invalid value is ignored rather than partially applied.
+func (r *Reporter) SetDownloadRuntime(settings DownloadRuntimeSettings) {
+	normalized, err := NormalizeDownloadRuntimeSettings(settings)
+	if err != nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.download = normalized
+}
+
+// DownloadRuntimeSettings returns the download report settings currently in
+// force.
+func (r *Reporter) DownloadRuntimeSettings() DownloadRuntimeSettings {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.download
+}
+
+// DownloadStates returns the download report state per torrent, keyed by hex
+// info hash. It includes torrents that have announced at least once in this
+// process.
+func (r *Reporter) DownloadStates() map[string]DownloadState {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	states := make(map[string]DownloadState, len(r.byHash))
+	for infoHash, entry := range r.byHash {
+		if entry.lastAnnounceAt.IsZero() {
+			continue
+		}
+		states[infoHashHex(infoHash)] = DownloadState{
+			Mode:                         entry.downloadMode,
+			ReportedDownloaded:           entry.reportedDownloaded,
+			RealDownloadedAtLastAnnounce: entry.realDownloaded,
+			LastAnnounceAt:               entry.lastAnnounceAt,
+		}
+	}
+	return states
 }
 
 // SetSeedingClaimSource installs the source the reporter asks about claims. A
@@ -206,6 +253,7 @@ func (r *Reporter) Director(request *http.Request) error {
 	event := stringParam(rawQuery, "event")
 
 	reported, realDelta, reportedDelta, mode := r.report(infoHash, realUploaded)
+	reportedDownloaded, downloadMode := r.downloadReport(infoHash, realDownloaded)
 	claimed, seedingMode, reportedLeft := r.seedingReport(infoHash, realLeft)
 	if reportedLeft != realLeft {
 		if valueStart, valueEnd, ok := lastQueryParam(rawQuery, "left"); ok {
@@ -223,24 +271,51 @@ func (r *Reporter) Director(request *http.Request) error {
 			rawQuery = rawQuery[:valueStart] + strconv.FormatInt(reported, 10) + rawQuery[valueEnd:]
 		}
 	}
+	if downloadMode != DownloadModeBaseline {
+		if valueStart, valueEnd, ok := lastQueryParam(rawQuery, "downloaded"); ok {
+			rawQuery = rawQuery[:valueStart] + strconv.FormatInt(reportedDownloaded, 10) + rawQuery[valueEnd:]
+		}
+	}
 	request.URL.RawQuery = rawQuery
 	r.recorder.WriteAnnounce(AnnounceRecord{
-		Time:             r.now(),
-		InfoHash:         infoHashHex(infoHash),
-		Tracker:          request.URL.Host,
-		Event:            event,
-		Mode:             mode,
-		SeedingMode:      seedingMode,
-		SeedingClaimed:   claimed,
-		RealUploaded:     realUploaded,
-		RealDownloaded:   realDownloaded,
-		Left:             realLeft,
-		ReportedLeft:     reportedLeft,
-		RealDelta:        realDelta,
-		ReportedUploaded: reported,
-		ReportedDelta:    reportedDelta,
+		Time:               r.now(),
+		InfoHash:           infoHashHex(infoHash),
+		Tracker:            request.URL.Host,
+		Event:              event,
+		Mode:               mode,
+		SeedingMode:        seedingMode,
+		SeedingClaimed:     claimed,
+		DownloadMode:       downloadMode,
+		RealUploaded:       realUploaded,
+		RealDownloaded:     realDownloaded,
+		ReportedDownloaded: reportedDownloaded,
+		Left:               realLeft,
+		ReportedLeft:       reportedLeft,
+		RealDelta:          realDelta,
+		ReportedUploaded:   reported,
+		ReportedDelta:      reportedDelta,
 	})
 	return nil
+}
+
+// downloadReport decides what one announce reports for "downloaded". The
+// reported value is the real cumulative counter scaled by the configured
+// ratio: the mapping is stateless and therefore monotonic within a process and
+// consistent across restarts, because the real counter is cumulative too. The
+// real value is recorded in every mode.
+func (r *Reporter) downloadReport(infoHash string, realDownloaded int64) (reported int64, mode DownloadMode) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	mode = r.download.Mode
+	reported = realDownloaded
+	if mode == DownloadModeUnderreport {
+		reported = int64(math.Round(float64(realDownloaded) * r.download.Ratio))
+	}
+	entry := r.scheduleLocked(infoHash)
+	entry.downloadMode = mode
+	entry.realDownloaded = realDownloaded
+	entry.reportedDownloaded = reported
+	return reported, mode
 }
 
 // seedingReport decides what one announce reports about the seeding claim. It
