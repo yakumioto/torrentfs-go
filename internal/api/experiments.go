@@ -139,3 +139,58 @@ func newSeedingExperimentBody(status session.SeedingExperimentStatus) seedingExp
 func (s *Server) handleGetSeedingExperiment(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, newSeedingExperimentBody(s.backend.SeedingExperimentStatus()))
 }
+
+// downloadExperimentSettingsBody is the wire form of the download report
+// settings in force.
+type downloadExperimentSettingsBody struct {
+	Mode  string  `json:"mode"`
+	Ratio float64 `json:"ratio"`
+}
+
+// downloadExperimentTorrentBody is one torrent's real versus reported
+// download comparison, the same shape as the upload experiment's:
+// RealDownloadedBytes is live, and RealDownloadedAtLastAnnounceBytes is the
+// same counter when the last announce was sent.
+type downloadExperimentTorrentBody struct {
+	InfoHash                          string     `json:"info_hash"`
+	RealDownloadedBytes               int64      `json:"real_downloaded_bytes"`
+	RealDownloadedAtLastAnnounceBytes int64      `json:"real_downloaded_at_last_announce_bytes"`
+	ReportedDownloadedBytes           int64      `json:"reported_downloaded_bytes"`
+	LastAnnounceAt                    *time.Time `json:"last_announce_at"`
+}
+
+// downloadExperimentBody is the GET /api/v1/experiments/download response
+// contract. The experiment is always on, so the response always carries
+// settings and counters; there is no enabled field.
+type downloadExperimentBody struct {
+	Settings downloadExperimentSettingsBody  `json:"settings"`
+	Torrents []downloadExperimentTorrentBody `json:"torrents"`
+}
+
+func newDownloadExperimentBody(status session.DownloadExperimentStatus) downloadExperimentBody {
+	body := downloadExperimentBody{
+		Settings: downloadExperimentSettingsBody{
+			Mode:  string(status.Settings.Mode),
+			Ratio: status.Settings.Ratio,
+		},
+		Torrents: []downloadExperimentTorrentBody{},
+	}
+	for _, torrent := range status.Torrents {
+		entry := downloadExperimentTorrentBody{
+			InfoHash:                          torrent.InfoHash,
+			RealDownloadedBytes:               torrent.RealDownloadedBytes,
+			RealDownloadedAtLastAnnounceBytes: torrent.RealDownloadedAtLastAnnounceBytes,
+			ReportedDownloadedBytes:           torrent.ReportedDownloadedBytes,
+		}
+		if !torrent.LastAnnounceAt.IsZero() {
+			lastAnnounce := torrent.LastAnnounceAt
+			entry.LastAnnounceAt = &lastAnnounce
+		}
+		body.Torrents = append(body.Torrents, entry)
+	}
+	return body
+}
+
+func (s *Server) handleGetDownloadExperiment(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, newDownloadExperimentBody(s.backend.DownloadExperimentStatus()))
+}

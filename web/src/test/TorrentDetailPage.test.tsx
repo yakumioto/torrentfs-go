@@ -114,6 +114,9 @@ describe('TorrentDetailPage', () => {
       if (url.endsWith('/experiments/seeding')) {
         return Promise.resolve(jsonResponse(seedingExperiment()));
       }
+      if (url.endsWith('/experiments/download')) {
+        return Promise.resolve(jsonResponse({ settings: { mode: 'baseline', ratio: 0 }, torrents: [] }));
+      }
       return Promise.resolve(jsonResponse(detailTorrent));
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -185,6 +188,9 @@ describe('TorrentDetailPage', () => {
       if (url.endsWith('/experiments/seeding')) {
         return Promise.resolve(jsonResponse(seedingExperiment()));
       }
+      if (url.endsWith('/experiments/download')) {
+        return Promise.resolve(jsonResponse({ settings: { mode: 'baseline', ratio: 0 }, torrents: [] }));
+      }
       return Promise.resolve(jsonResponse(torrent));
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -240,6 +246,9 @@ describe('TorrentDetailPage', () => {
       if (url.endsWith('/experiments/seeding')) {
         return Promise.resolve(jsonResponse(seedingExperiment()));
       }
+      if (url.endsWith('/experiments/download')) {
+        return Promise.resolve(jsonResponse({ settings: { mode: 'baseline', ratio: 0 }, torrents: [] }));
+      }
       return Promise.resolve(jsonResponse(url.endsWith('/status') ? status : torrent));
     });
     renderPage(fetchMock);
@@ -272,6 +281,9 @@ describe('TorrentDetailPage', () => {
       }
       if (url.endsWith('/experiments/seeding')) {
         return Promise.resolve(jsonResponse(seedingExperiment()));
+      }
+      if (url.endsWith('/experiments/download')) {
+        return Promise.resolve(jsonResponse({ settings: { mode: 'baseline', ratio: 0 }, torrents: [] }));
       }
       return Promise.resolve(jsonResponse(url.endsWith('/status') ? status : torrent));
     });
@@ -321,6 +333,9 @@ describe('TorrentDetailPage', () => {
       const url = String(input);
       if (url.endsWith('/experiments/upload')) {
         return Promise.resolve(jsonResponse(experimentView));
+      }
+      if (url.endsWith('/experiments/download')) {
+        return Promise.resolve(jsonResponse({ settings: { mode: 'baseline', ratio: 0 }, torrents: [] }));
       }
       return Promise.resolve(jsonResponse(url.endsWith('/status') ? status : torrent));
     });

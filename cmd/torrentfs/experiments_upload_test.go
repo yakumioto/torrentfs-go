@@ -129,8 +129,8 @@ func TestExperimentSessionOptionsAlwaysReturnsTheExperiments(t *testing.T) {
 	if err != nil {
 		t.Fatalf("experimentSessionOptions: %v", err)
 	}
-	if len(options) != 2 {
-		t.Fatalf("got %d options, want the upload and seeding experiment options", len(options))
+	if len(options) != 3 {
+		t.Fatalf("got %d options, want the upload, seeding and download experiment options", len(options))
 	}
 }
 
@@ -141,6 +141,27 @@ func TestExperimentSessionOptionsRejectsAnUnknownSeedingMode(t *testing.T) {
 	cfg.Experiments.Seeding = config.SeedingExperiment{Mode: "seeding"}
 	if _, err := experimentSessionOptions(cfg, testLogger()); err == nil {
 		t.Fatalf("experimentSessionOptions accepted an unknown seeding mode")
+	}
+}
+
+// TestExperimentSessionOptionsRejectsAnUnknownDownloadMode keeps a hand-edited
+// download mode from reaching the session.
+func TestExperimentSessionOptionsRejectsAnUnknownDownloadMode(t *testing.T) {
+	cfg := config.Default()
+	cfg.Experiments.Download = config.DownloadExperiment{Mode: "underreport"}
+	if _, err := experimentSessionOptions(cfg, testLogger()); err == nil {
+		t.Fatalf("experimentSessionOptions accepted underreport without a ratio")
+	}
+}
+
+// TestExperimentSessionOptionsRejectsARatioWithoutUnderreport covers the
+// explicit-mode contract of the download experiment: a ratio alone must not
+// silently sit in the baseline arm.
+func TestExperimentSessionOptionsRejectsARatioWithoutUnderreport(t *testing.T) {
+	cfg := config.Default()
+	cfg.Experiments.Download = config.DownloadExperiment{Ratio: 0.5}
+	if _, err := experimentSessionOptions(cfg, testLogger()); err == nil {
+		t.Fatalf("experimentSessionOptions accepted a download ratio in the baseline arm")
 	}
 }
 

@@ -17,6 +17,9 @@ const (
 	// recordTypeSeedingSettings marks the seeding claim parameters in force for
 	// the announces that follow, the same way a settings record marks a run.
 	recordTypeSeedingSettings = "seeding_settings"
+	// recordTypeDownloadSettings marks the download report parameters that
+	// apply to the announces that follow.
+	recordTypeDownloadSettings = "download_settings"
 )
 
 // Recorder appends experiment ground-truth records to a JSON Lines file. It is
@@ -93,11 +96,25 @@ type AnnounceRecord struct {
 	// SeedingMode is the seeding claim mode in force for this announce and
 	// SeedingClaimed reports whether the operator claimed this torrent, so a
 	// record can be read without guessing why a Left stayed real.
-	SeedingMode      SeedingMode `json:"seeding_mode"`
-	SeedingClaimed   bool        `json:"seeding_claimed"`
-	RealDelta        int64       `json:"real_delta"`
-	ReportedUploaded int64       `json:"reported_uploaded"`
-	ReportedDelta    int64       `json:"reported_delta"`
+	SeedingMode    SeedingMode `json:"seeding_mode"`
+	SeedingClaimed bool        `json:"seeding_claimed"`
+	// DownloadMode is the download report mode in force for this announce and
+	// ReportedDownloaded is what the announce actually reported for the real
+	// downloaded counter.
+	DownloadMode       DownloadMode `json:"download_mode"`
+	ReportedDownloaded int64        `json:"reported_downloaded"`
+	RealDelta          int64        `json:"real_delta"`
+	ReportedUploaded   int64        `json:"reported_uploaded"`
+	ReportedDelta      int64        `json:"reported_delta"`
+}
+
+// DownloadSettingsRecord starts one stretch of announces that share the same
+// download report mode and ratio.
+type DownloadSettingsRecord struct {
+	Type  string       `json:"type"`
+	Time  time.Time    `json:"time"`
+	Mode  DownloadMode `json:"mode"`
+	Ratio float64      `json:"ratio"`
 }
 
 // SeedingSettingsRecord starts one stretch of announces that share the same
@@ -152,6 +169,17 @@ func (r *Recorder) WriteSeedingSettings(settings SeedingRuntimeSettings) {
 		Type: recordTypeSeedingSettings,
 		Time: time.Now(),
 		Mode: settings.Mode,
+	})
+}
+
+// WriteDownloadSettings records the download report settings that apply to
+// the announces that follow, including those of a later mode or ratio switch.
+func (r *Recorder) WriteDownloadSettings(settings DownloadRuntimeSettings) {
+	r.writeRecord(DownloadSettingsRecord{
+		Type:  recordTypeDownloadSettings,
+		Time:  time.Now(),
+		Mode:  settings.Mode,
+		Ratio: settings.Ratio,
 	})
 }
 

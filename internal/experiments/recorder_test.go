@@ -70,6 +70,54 @@ func TestRecorderWritesEveryRecordKind(t *testing.T) {
 	}
 }
 
+// TestRecorderWritesDownloadSettingsAndAnnounceFields pins the download report
+// experiment's record shapes, including a settings record emitted on a later
+// mode or ratio switch.
+func TestRecorderWritesDownloadSettingsAndAnnounceFields(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "announces.jsonl")
+	recorder, err := OpenRecorder(logPath, testLogger())
+	if err != nil {
+		t.Fatalf("OpenRecorder: %v", err)
+	}
+	recorder.WriteDownloadSettings(DownloadRuntimeSettings{Mode: DownloadModeUnderreport, Ratio: 0.5})
+	recorder.WriteAnnounce(AnnounceRecord{
+		InfoHash:           "aabb",
+		Tracker:            "tracker.local",
+		DownloadMode:       DownloadModeUnderreport,
+		ReportedDownloaded: 150,
+		RealDownloaded:     300,
+		RealDelta:          300,
+	})
+	if err := recorder.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	records := readRecords(t, logPath)
+	if len(records) != 2 {
+		t.Fatalf("got %d records, want 2", len(records))
+	}
+	settings := records[0]
+	if got := settings["type"]; got != recordTypeDownloadSettings {
+		t.Fatalf("first record type = %v, want %s", got, recordTypeDownloadSettings)
+	}
+	if got := settings["mode"]; got != string(DownloadModeUnderreport) {
+		t.Fatalf("settings mode = %v, want underreport", got)
+	}
+	if got := settings["ratio"]; got != 0.5 {
+		t.Fatalf("settings ratio = %v, want 0.5", got)
+	}
+	announce := records[1]
+	if got := announce["download_mode"]; got != string(DownloadModeUnderreport) {
+		t.Fatalf("announce download_mode = %v, want underreport", got)
+	}
+	if got := announce["reported_downloaded"]; got != float64(150) {
+		t.Fatalf("announce reported_downloaded = %v, want 150", got)
+	}
+	if got := announce["real_downloaded"]; got != float64(300) {
+		t.Fatalf("announce real_downloaded = %v, want 300", got)
+	}
+}
+
 func TestRecorderDropsRecordsAfterClose(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "announces.jsonl")
 	recorder, err := OpenRecorder(logPath, testLogger())

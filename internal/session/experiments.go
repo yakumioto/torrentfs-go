@@ -57,6 +57,16 @@ func WithSeedingExperiment(settings experiments.SeedingRuntimeSettings) Option {
 	}
 }
 
+// WithDownloadExperiment sets the download report experiment settings the
+// session starts with. The experiment itself is always on; without the option
+// the session starts in the baseline arm.
+func WithDownloadExperiment(settings experiments.DownloadRuntimeSettings) Option {
+	return func(options *sessionOptions) {
+		settings := settings
+		options.downloadSettings = &settings
+	}
+}
+
 // startExperimentSampler records peer activity and real payload counters into the
 // announce log. It joins the session's background lifecycle, so Close cancels
 // it and waits before the recorder is closed. A session whose configuration
@@ -256,6 +266,103 @@ func (s *Session) SeedingExperimentStatus() SeedingExperimentStatus {
 	}
 }
 
+// DownloadExperimentTorrentStatus is one torrent's live real downloaded
+// counter, the value the same counter had when the last announce was sent, and
+// the tracker-reported downloaded counter. Only torrents that have announced
+// at least once in this process appear.
+type DownloadExperimentTorrentStatus struct {
+	InfoHash                          string
+	RealDownloadedBytes               int64
+	RealDownloadedAtLastAnnounceBytes int64
+	ReportedDownloadedBytes           int64
+	LastAnnounceAt                    time.Time
+}
+
+// DownloadExperimentStatus is the management API's view of the download report
+// experiment.
+type DownloadExperimentStatus struct {
+	Settings experiments.DownloadRuntimeSettings
+	Torrents []DownloadExperimentTorrentStatus
+}
+
+// DownloadExperimentStatus returns the download report settings and the
+// per-torrent real and reported download counters. The experiment is always on,
+// so a session always reports its settings.
+func (s *Session) DownloadExperimentStatus() DownloadExperimentStatus {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	state := s.experiment
+	if state == nil {
+		return DownloadExperimentStatus{
+			Settings: experiments.DefaultDownloadSettings(),
+			Torrents: []DownloadExperimentTorrentStatus{},
+		}
+	}
+	states := state.reporter.DownloadStates()
+	torrents := make([]DownloadExperimentTorrentStatus, 0, len(s.torrents))
+	for hash, handle := range s.torrents {
+		reported, ok := states[hash.HexString()]
+		if !ok {
+			continue
+		}
+		var realBytes int64
+		if handle != nil {
+			stats := handle.tor.Stats()
+			realBytes = stats.ConnStats.BytesReadUsefulData.Int64()
+		}
+		torrents = append(torrents, DownloadExperimentTorrentStatus{
+			InfoHash:                          hash.HexString(),
+			RealDownloadedBytes:               realBytes,
+			RealDownloadedAtLastAnnounceBytes: reported.RealDownloadedAtLastAnnounce,
+			ReportedDownloadedBytes:           reported.ReportedDownloaded,
+			LastAnnounceAt:                    reported.LastAnnounceAt,
+		})
+	}
+	sort.Slice(torrents, func(i, j int) bool { return torrents[i].InfoHash < torrents[j].InfoHash })
+	return DownloadExperimentStatus{
+		Settings: state.reporter.DownloadRuntimeSettings(),
+		Torrents: torrents,
+	}
+}
+
+// SetDownloadExperimentSettings validates and applies the download report
+// settings and returns the normalized value. It changes only the running
+// reporter: the configuration file is the sole persistence.
+//
+// A mode or ratio switch is recorded in the announce log, so a run that
+// changed mid-flight stays readable line by line.
+func (s *Session) SetDownloadExperimentSettings(ctx context.Context, settings experiments.DownloadRuntimeSettings) (experiments.DownloadRuntimeSettings, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return experiments.DownloadRuntimeSettings{}, err
+	}
+	normalized, err := experiments.NormalizeDownloadRuntimeSettings(settings)
+	if err != nil {
+		return experiments.DownloadRuntimeSettings{}, fmt.Errorf("%w: %v", ErrInvalidExperimentSettings, err)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureActiveLocked(); err != nil {
+		return experiments.DownloadRuntimeSettings{}, err
+	}
+	state := s.experiment
+	if state == nil {
+		return experiments.DownloadRuntimeSettings{}, ErrInvalidExperimentSettings
+	}
+	if err := ctx.Err(); err != nil {
+		return experiments.DownloadRuntimeSettings{}, err
+	}
+	previous := state.reporter.DownloadRuntimeSettings()
+	state.reporter.SetDownloadRuntime(normalized)
+	if previous != normalized {
+		state.recorder.WriteDownloadSettings(normalized)
+	}
+	return normalized, nil
+}
+
 // SetSeedingExperimentSettings validates and applies the seeding claim mode and
 // returns the normalized value. It changes only the running reporter: the
 // configuration file is the sole persistence.
@@ -305,6 +412,8 @@ var experimentHotApplyKeys = []string{
 	"experiments.upload.jitter",
 	"experiments.upload.cap",
 	"experiments.seeding.mode",
+	"experiments.download.mode",
+	"experiments.download.ratio",
 }
 
 // ExperimentApplier applies the hot-applied [experiments.upload] keys to the
@@ -338,6 +447,13 @@ func (a *ExperimentApplier) Apply(cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	_, err = a.session.SetSeedingExperimentSettings(context.Background(), seeding)
+	if _, err = a.session.SetSeedingExperimentSettings(context.Background(), seeding); err != nil {
+		return err
+	}
+	download, err := experiments.DownloadSettingsFrom(cfg.Experiments.Download)
+	if err != nil {
+		return err
+	}
+	_, err = a.session.SetDownloadExperimentSettings(context.Background(), download)
 	return err
 }

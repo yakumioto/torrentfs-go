@@ -227,6 +227,36 @@ export interface SeedingExperimentView {
   torrents: SeedingExperimentTorrent[];
 }
 
+/**
+ * The arm of the download report experiment. `baseline` reports the client's
+ * real downloaded counter, `underreport` scales it by `ratio` so the tracker
+ * sees less traffic than the client actually received.
+ */
+export type DownloadExperimentMode = 'baseline' | 'underreport';
+
+export interface DownloadExperimentSettings {
+  mode: DownloadExperimentMode | string;
+  /** Reported-to-real factor in underreport mode; zero in baseline. */
+  ratio: number;
+}
+
+export interface DownloadExperimentTorrent {
+  info_hash: string;
+  /** Real cumulative downloaded bytes at the last announce. */
+  real_downloaded_bytes: number;
+  /** The same counter when the last announce was sent; compare like the upload totals. */
+  real_downloaded_at_last_announce_bytes: number;
+  /** What the last announce actually reported for downloaded. */
+  reported_downloaded_bytes: number;
+  last_announce_at?: string | null;
+}
+
+export interface DownloadExperimentView {
+  settings: DownloadExperimentSettings;
+  /** Every torrent that has announced at least once in this process. */
+  torrents: DownloadExperimentTorrent[];
+}
+
 /** Where a configuration value came from, in precedence order. */
 export type ConfigSource = 'default' | 'file' | 'environment';
 

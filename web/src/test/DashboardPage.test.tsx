@@ -92,6 +92,7 @@ function renderDashboard(
   statsStatus = 200,
   listResponses: Torrent[][] = [torrents],
   experimentBody: unknown = baselineExperiment(),
+  downloadBody: unknown = { settings: { mode: 'baseline', ratio: 0 }, torrents: [] },
 ) {
   const api = new ApiClient();
   const auth: AuthContextValue = {
@@ -114,6 +115,9 @@ function renderDashboard(
     }
     if (String(input).endsWith('/experiments/upload')) {
       return Promise.resolve(jsonResponse(experimentBody));
+    }
+    if (String(input).endsWith('/experiments/download')) {
+      return Promise.resolve(jsonResponse(downloadBody));
     }
     const response = listResponses[Math.min(listRequest++, listResponses.length - 1)] ?? [];
     return Promise.resolve(jsonResponse(response));
@@ -346,6 +350,22 @@ describe('DashboardPage', () => {
     expect(row).toHaveTextContent('上报 4.0 MiB · 虚报 +4.0 MiB');
     // The row explains that the live-vs-reported gap is pending, not a bug.
     expect(screen.getByTitle('相对上次上报时真实量；待上报 4.8 MiB 尚未计入')).toBeInTheDocument();
+  });
+
+  it('shows the download report experiment row with its mode and ratio', async () => {
+    renderDashboard(
+      [torrent()],
+      runtimeStats(),
+      200,
+      undefined,
+      baselineExperiment(),
+      { settings: { mode: 'underreport', ratio: 0.5 }, torrents: [] },
+    );
+
+    await waitFor(() => expect(screen.getByText('Alpha archive')).toBeInTheDocument());
+    const row = await screen.findByTestId('download-experiment-summary');
+    expect(row).toHaveTextContent('下载上报实验：低报下载量');
+    expect(row).toHaveTextContent('比例 ×0.5');
   });
 
   it('renders a dash for torrents without experiment counters and shows the baseline card', async () => {

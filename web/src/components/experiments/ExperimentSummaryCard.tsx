@@ -1,12 +1,13 @@
 import { Badge, Button, Group, Skeleton } from '@mantine/core';
 import { IconAdjustments, IconFlask } from '@tabler/icons-react';
 import { Link } from 'react-router-dom';
-import type { useExperiment, useSeedingExperiment } from '../../queries/hooks';
+import type { useDownloadExperiment, useExperiment, useSeedingExperiment } from '../../queries/hooks';
 import { formatBytes } from '../../utils/format';
 import {
   formatPeerSampleInterval,
   formatSignedBytes,
   experimentModeLabel,
+  downloadExperimentModeLabel,
   experimentModeOption,
   seedingClaimCounts,
   seedingModeLabel,
@@ -17,6 +18,7 @@ import styles from './ExperimentSummaryCard.module.css';
 
 type ExperimentQuery = ReturnType<typeof useExperiment>;
 type SeedingExperimentQuery = ReturnType<typeof useSeedingExperiment>;
+type DownloadExperimentQuery = ReturnType<typeof useDownloadExperiment>;
 
 /**
  * Dashboard summary of the always-on synthetic-upload experiment: the running
@@ -28,7 +30,15 @@ type SeedingExperimentQuery = ReturnType<typeof useSeedingExperiment>;
  * its own "修改实验设置" action instead, so a nested interactive element never
  * ends up inside another one.
  */
-export function ExperimentSummaryCard({ query, seedingQuery }: { query: ExperimentQuery; seedingQuery?: SeedingExperimentQuery }) {
+export function ExperimentSummaryCard({
+  query,
+  seedingQuery,
+  downloadQuery,
+}: {
+  query: ExperimentQuery;
+  seedingQuery?: SeedingExperimentQuery;
+  downloadQuery?: DownloadExperimentQuery;
+}) {
   const view = query.data;
   const seedingCounts = seedingClaimCounts(seedingQuery?.data);
 
@@ -157,6 +167,12 @@ export function ExperimentSummaryCard({ query, seedingQuery }: { query: Experime
         做种声明实验：{seedingModeLabel(seedingQuery?.data?.mode)}
         {' · '}
         已声明 {seedingCounts === undefined ? '—' : seedingCounts.claimed} / 共 {seedingCounts === undefined ? '—' : seedingCounts.total} 个种子
+      </p>
+      <p className={styles.note} data-testid="download-experiment-summary">
+        下载上报实验：{downloadExperimentModeLabel(downloadQuery?.data?.settings.mode)}
+        {downloadQuery?.data?.settings.mode === 'underreport'
+          ? ` · 比例 ×${downloadQuery.data.settings.ratio}`
+          : ''}
       </p>
     </div>
   );

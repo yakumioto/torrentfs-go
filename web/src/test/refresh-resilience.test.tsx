@@ -129,6 +129,9 @@ describe('background refresh resilience', () => {
       if (url.endsWith('/experiments/upload')) {
         return Promise.resolve(jsonResponse(baselineExperiment()));
       }
+      if (url.endsWith('/experiments/download')) {
+        return Promise.resolve(jsonResponse({ settings: { mode: 'baseline', ratio: 0 }, torrents: [] }));
+      }
       listRequests += 1;
       return Promise.resolve(listRequests === 1 ? jsonResponse([torrent]) : failingResponse());
     });
@@ -161,6 +164,9 @@ describe('background refresh resilience', () => {
       }
       if (url.endsWith('/experiments/upload')) {
         return Promise.resolve(jsonResponse(baselineExperiment()));
+      }
+      if (url.endsWith('/experiments/download')) {
+        return Promise.resolve(jsonResponse({ settings: { mode: 'baseline', ratio: 0 }, torrents: [] }));
       }
       return Promise.resolve(jsonResponse(torrent));
     });

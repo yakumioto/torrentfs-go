@@ -35,6 +35,8 @@ func TestOnlyTheHotApplyBoundaryIsMarkedHotApply(t *testing.T) {
 		"experiments.upload.jitter":     "experiment",
 		"experiments.upload.cap":        "experiment",
 		"experiments.seeding.mode":      "experiment",
+		"experiments.download.mode":     "experiment",
+		"experiments.download.ratio":    "experiment",
 		"handoff.transmission.url":      "handoff",
 		"handoff.transmission.username": "handoff",
 		"handoff.transmission.password": "handoff",

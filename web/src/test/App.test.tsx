@@ -58,6 +58,10 @@ function seedingExperimentResponse(): Response {
   return jsonResponse({ mode: 'baseline', torrents: [] });
 }
 
+function downloadExperimentResponse(): Response {
+  return jsonResponse({ settings: { mode: 'baseline', ratio: 0 }, torrents: [] });
+}
+
 function renderApp() {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -113,6 +117,9 @@ function dashboardHandler(options: {
     }
     if (url.endsWith('/experiments/seeding')) {
       return seedingExperimentResponse();
+    }
+    if (url.endsWith('/experiments/download')) {
+      return downloadExperimentResponse();
     }
     throw new Error(`Unexpected request: ${url}`);
   };
@@ -173,7 +180,7 @@ describe('App authentication flow', () => {
     await waitFor(() => expect(screen.getByRole('heading', { name: '登录 TorrentFS' })).toBeInTheDocument());
     await submitLogin();
     await waitFor(() => expect(screen.getByRole('heading', { name: '任务列表' })).toBeInTheDocument());
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(6));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(7));
 
     expect(authorization(fetchMock.mock.calls[1][1])).toBeNull();
     expect(authorization(fetchMock.mock.calls[2][1])).toBe('Bearer opaque');
@@ -185,7 +192,7 @@ describe('App authentication flow', () => {
 
     await waitFor(() => expect(screen.getByRole('heading', { name: '任务列表' })).toBeInTheDocument());
     expect(screen.queryByText(/重新登录/)).not.toBeInTheDocument();
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(11));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(13));
     expect(authorization(fetchMock.mock.calls[5][1])).toBe('Bearer opaque');
     expect(authorization(fetchMock.mock.calls[6][1])).toBe('Bearer opaque');
   });
@@ -206,7 +213,7 @@ describe('App authentication flow', () => {
     await waitFor(() => expect(screen.getByRole('heading', { name: '登录 TorrentFS' })).toBeInTheDocument());
     await submitLogin();
     await waitFor(() => expect(screen.getByRole('heading', { name: '任务列表' })).toBeInTheDocument());
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(6));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(7));
 
     fireEvent.click(screen.getByRole('button', { name: '刷新数据' }));
 
@@ -238,7 +245,7 @@ describe('App authentication flow', () => {
     await waitFor(() => expect(screen.getByRole('heading', { name: '登录 TorrentFS' })).toBeInTheDocument());
     await submitLogin();
     await waitFor(() => expect(screen.getByRole('heading', { name: '任务列表' })).toBeInTheDocument());
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(6));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(7));
 
     fireEvent.click(screen.getByRole('button', { name: '退出登录' }));
 
@@ -246,14 +253,14 @@ describe('App authentication flow', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(screen.queryByText('需要登录或当前会话已过期，请重新登录后继续。')).not.toBeInTheDocument();
     expect(sessionStorage.getItem('torrentfs.access-token')).toBeNull();
-    expect(authorization(fetchMock.mock.calls[5][1])).toBe('Bearer opaque');
-    expect(String(fetchMock.mock.calls[6][0])).toBe('/api/v1/auth/logout');
+    expect(authorization(fetchMock.mock.calls[6][1])).toBe('Bearer opaque');
+    expect(String(fetchMock.mock.calls[7][0])).toBe('/api/v1/auth/logout');
 
     await submitLogin();
     await waitFor(() => expect(screen.getByRole('heading', { name: '任务列表' })).toBeInTheDocument());
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(13));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(15));
     expect(authorization(fetchMock.mock.calls[8][1])).toBeNull();
-    expect(authorization(fetchMock.mock.calls[9][1])).toBe('Bearer opaque-new');
+    expect(authorization(fetchMock.mock.calls[10][1])).toBe('Bearer opaque-new');
   });
 
   it('keeps invalid passwords separate from the session notice', async () => {

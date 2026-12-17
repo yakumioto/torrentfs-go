@@ -159,6 +159,27 @@ type Experiments struct {
 	Upload UploadExperiment `toml:"upload"`
 	// Seeding groups the settings of the seeding claim experiment.
 	Seeding SeedingExperiment `toml:"seeding"`
+	// Download groups the settings of the download report experiment.
+	Download DownloadExperiment `toml:"download"`
+}
+
+// DownloadExperiment groups the settings of the download report experiment.
+//
+// The experiment answers one question: does a tracker notice a peer that
+// reports less downloaded traffic than it actually received? The experiment is
+// always on: baseline reports the client's real counters and records ground
+// truth, so there is no configuration switch that turns the experiment off.
+// Like the upload statistics experiment it belongs to a tracker the operator
+// runs: pointing a rewriting mode at a third-party tracker misreports that
+// tracker's statistics.
+type DownloadExperiment struct {
+	// Mode selects the reporting model: baseline or underreport. It defaults
+	// to baseline, the control arm that reports the real counters. There is no
+	// inference: a ratio needs its mode or the experiment refuses to start.
+	Mode string `toml:"mode" enum:"baseline,underreport" component:"experiment" hotapply:"true"`
+	// Ratio scales the reported downloaded counter in underreport mode: the
+	// announce reports real downloaded times this factor, in the range (0, 1].
+	Ratio Ratio `toml:"ratio" component:"experiment" hotapply:"true"`
 }
 
 // SeedingExperiment groups the settings of the seeding claim experiment.
@@ -423,8 +444,9 @@ func Default() Config {
 		FUSE: FUSE{AllowOther: false},
 		SMB:  SMB{ListenAddr: defaultSMBListenAddr, STRM: STRMAuto},
 		Experiments: Experiments{
-			Upload:  UploadExperiment{Mode: "baseline", Jitter: 20},
-			Seeding: SeedingExperiment{Mode: "baseline"},
+			Upload:   UploadExperiment{Mode: "baseline", Jitter: 20},
+			Seeding:  SeedingExperiment{Mode: "baseline"},
+			Download: DownloadExperiment{Mode: "baseline"},
 		},
 	}
 }
@@ -460,6 +482,7 @@ func (c Config) validateSyntax(collector *validationCollector) {
 	collector.add(validateEnum(smbSTRMPath, string(c.SMB.STRM)))
 	collector.add(validateEnum(experimentsUploadModePath, strings.ToLower(strings.TrimSpace(c.Experiments.Upload.Mode))))
 	collector.add(validateEnum(experimentsSeedingModePath, strings.ToLower(strings.TrimSpace(c.Experiments.Seeding.Mode))))
+	collector.add(validateEnum(experimentsDownloadModePath, strings.ToLower(strings.TrimSpace(c.Experiments.Download.Mode))))
 	if c.Filesystem.ReadTimeout <= 0 {
 		collector.add(invalid("filesystem.read_timeout", errPositive))
 	}
@@ -535,6 +558,7 @@ func (c Config) validateSyntax(collector *validationCollector) {
 	collector.add(c.validateSMBShape())
 	collector.add(c.validateUploadRateShape())
 	collector.add(c.validateUploadExperimentShape())
+	collector.add(c.Experiments.Download.ValidateShape())
 	collector.add(c.Handoff.Transmission.ValidateShape())
 }
 
@@ -566,6 +590,22 @@ func (u UploadExperiment) ValidateShape() error {
 	}
 	if u.PeerSampleInterval < 0 {
 		return invalid("experiments.upload.peer_sample_interval", errPositive)
+	}
+	return nil
+}
+
+// ValidateShape checks the value ranges of the download report experiment.
+//
+// The rules that relate one setting to another (which mode a ratio belongs to)
+// live in the experiment package, because they decide what a set of settings
+// means. The experiment settings mapping calls this function too, so the value
+// ranges are written down once.
+func (d DownloadExperiment) ValidateShape() error {
+	if d.Ratio < 0 {
+		return invalid("experiments.download.ratio", errPositive)
+	}
+	if d.Ratio > 1 {
+		return invalid("experiments.download.ratio", errors.New("must be at most 1"))
 	}
 	return nil
 }

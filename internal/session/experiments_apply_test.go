@@ -32,6 +32,7 @@ func TestExperimentApplierHotAppliesRuntimeSettings(t *testing.T) {
 		Jitter: config.Percent(10),
 	}
 	cfg.Experiments.Seeding = config.SeedingExperiment{Mode: "claim"}
+	cfg.Experiments.Download = config.DownloadExperiment{Mode: "underreport", Ratio: 0.5}
 	applier := session.NewExperimentApplier(sess)
 	wantKeys := []string{
 		"experiments.upload.mode",
@@ -40,6 +41,8 @@ func TestExperimentApplierHotAppliesRuntimeSettings(t *testing.T) {
 		"experiments.upload.jitter",
 		"experiments.upload.cap",
 		"experiments.seeding.mode",
+		"experiments.download.mode",
+		"experiments.download.ratio",
 	}
 	if got := applier.Keys(); len(got) != len(wantKeys) {
 		t.Fatalf("Keys() = %v, want %v", got, wantKeys)
@@ -65,6 +68,10 @@ func TestExperimentApplierHotAppliesRuntimeSettings(t *testing.T) {
 	}
 	if mode := sess.SeedingExperimentStatus().Settings.Mode; mode != experiments.SeedingModeClaim {
 		t.Fatalf("seeding mode = %q, want claim", mode)
+	}
+	download := sess.DownloadExperimentStatus().Settings
+	if download.Mode != experiments.DownloadModeUnderreport || download.Ratio != 0.5 {
+		t.Fatalf("download settings = %+v, want underreport with ratio 0.5", download)
 	}
 }
 

@@ -3,6 +3,7 @@ import type {
   ConfigSaveRequest,
   ConfigSaveResult,
   ConfigView,
+  DownloadExperimentView,
   ExperimentView,
   HandoffTarget,
   LoginResponse,
@@ -196,6 +197,10 @@ export class ApiClient {
 
   getSeedingExperiment(signal?: AbortSignal): Promise<SeedingExperimentView> {
     return this.request<SeedingExperimentView>('/experiments/seeding', { signal });
+  }
+
+  getDownloadExperiment(signal?: AbortSignal): Promise<DownloadExperimentView> {
+    return this.request<DownloadExperimentView>('/experiments/download', { signal });
   }
 
   private async request<T>(path: string, init: RequestInit = {}, options: RequestOptions = {}): Promise<T> {
