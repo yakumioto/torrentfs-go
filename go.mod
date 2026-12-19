@@ -131,7 +131,14 @@ require (
 // torrent, its announce state and its counters still exist. bep27.6 reports
 // each announce error to the flush caller directly.
 //
+// v1.61.0-bep27.7 additionally keeps pieces at PiecePriorityNone out of the
+// per-client piece request order. A torrent restored at startup starts with
+// every piece at priority none, so the order held an entry for every piece of
+// every torrent (284 bytes per piece and more for the btree nodes): on a
+// library of 1016 torrents with 2.8 million pieces that was several hundred
+// megabytes of entries that could never be requested. A piece entering a
+// requesting or checking state is still added by the same path as before.
 // Drop this replace once upstream publishes a release containing all changes.
-replace github.com/anacrolix/torrent => github.com/yakumioto/torrent v1.61.0-bep27.6
+replace github.com/anacrolix/torrent => github.com/yakumioto/torrent v1.61.0-bep27.7
 
 replace github.com/jfjallid/go-smb => ./third_party/go-smb
