@@ -188,7 +188,19 @@ func (s *Session) WriteMetadataForTest(ctx context.Context, hash metainfo.Hash, 
 // NewWithClientConfig exposes the test-only client configuration seam so
 // integration tests can disable discovery traffic (DHT, UTP) and keep every
 // connection on the loopback interface. It is not part of the public API.
-var NewWithClientConfig = newWithClientConfig
+//
+// The loopback tracker answers with a one-second interval. The library's
+// default one-minute minimum would make those tests wait a minute for every
+// follow-up announce, so this test-only seam lowers the floor before handing
+// the config to the caller's customization.
+var NewWithClientConfig = func(cfg config.Config, torrentsDir string, customize func(*torrent.ClientConfig), opts ...Option) (sess *Session, retErr error) {
+	return newWithClientConfig(cfg, torrentsDir, func(cc *torrent.ClientConfig) {
+		cc.MinAnnounceInterval = time.Second
+		if customize != nil {
+			customize(cc)
+		}
+	}, opts...)
+}
 
 // TorrentClientConfig is the concrete client configuration type tests adjust
 // through NewWithClientConfig.
