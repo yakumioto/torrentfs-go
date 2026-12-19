@@ -9,7 +9,7 @@ inputs:
   golangci-lint-version:
     description: golangci-lint version to build and run in quality mode
     required: false
-    default: v2.12.2
+    default: v2.13.0
 
 runs:
   using: composite
